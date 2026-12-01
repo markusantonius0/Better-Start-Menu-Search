@@ -225,7 +225,7 @@ WatchStart(*) {
 ; (other keys still work there), and the first one starts the handoff.
 StartWaiting() {
     global Waiting
-    ih := NewInputHook()
+    ih := NewInputHook("waiting")
     ih.VisibleNonText := true
     ih.OnChar := WaitingOnChar
     ih.Start()
@@ -238,7 +238,7 @@ StartWaiting() {
 ; Backspace edits its text; the end keys stop it and are sent after the text.
 StartCapture() {
     global Capture
-    ih := NewInputHook()
+    ih := NewInputHook("capture")
     ih.VisibleNonText := false
     ih.BackspaceIsUndo := true
     ih.KeyOpt("{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "E")
@@ -246,12 +246,18 @@ StartCapture() {
     Capture := ih
 }
 
-NewInputHook() {
+NewInputHook(name := "") {
     ih := InputHook("")
     ih.MinSendLevel := 1               ; ignore this script's own Send
     ih.VisibleText := false            ; typed characters don't reach Start
     ; Modifier and lock keys always reach Windows, so their state stays right
     ih.KeyOpt("{LShift}{RShift}{LCtrl}{RCtrl}{LAlt}{RAlt}{LWin}{RWin}{CapsLock}{NumLock}", "V")
+    if (DebugLogFile != "") {
+        ; Diagnostics: log every key each InputHook sees
+        ih.KeyOpt("{All}", "N")
+        ih.OnKeyDown := (h, vk, sc) => Debug(name ": down vk" Format("{:02X}", vk) " input=[" h.Input "]")
+        ih.OnKeyUp := (h, vk, sc) => Debug(name ": up vk" Format("{:02X}", vk))
+    }
     return ih
 }
 
@@ -286,6 +292,11 @@ BeginHandoff(reason) {
     PrefixKeys := ""
     SentText := ""
     LastActivity := A_TickCount
+    ; The character was typed with AltGr/Alt held and kept from Start: press a
+    ; key that does nothing, so releasing Alt doesn't open Start's menu mode
+    ; (Windows treats Alt pressed and released alone as a menu key).
+    if GetKeyState("Alt")
+        Send "{Blind}{vkE8}"
     StartCapture()
     if (Waiting = "")
         Waiting := NewInputHook()      ; nothing waited (paste from a fresh Start)
