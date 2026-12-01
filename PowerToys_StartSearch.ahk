@@ -3,6 +3,13 @@
 #MaxThreadsPerHotkey 4
 #MaxThreadsBuffer true
 Persistent()
+; SendEvent keeps this script's keyboard hook working while it sends, so keys
+; typed meanwhile are still captured (Send would let them slip past).
+SendMode "Event"
+SetKeyDelay -1, -1
+; Don't turn CapsLock off while sending: keys typed meanwhile must see the
+; user's real CapsLock state
+SetStoreCapsLockMode false
 
 ; ==============================================================================
 ; PowerToys Command Palette - Start Menu Search Interceptor
@@ -246,7 +253,7 @@ ItemForHotkey(hotkeyName, hkl := 0) {
 ; --- Handoff ---------------------------------------------------------------------
 
 SummonCmdPal(*) {
-    SendInput CmdPalHotkey
+    Send CmdPalHotkey
 }
 
 OnKey(thisHotkey) {
@@ -352,7 +359,7 @@ Handoff() {
     global HandoffActive
     try {
         ; 1. Close Start / Windows Search
-        SendInput "{Escape}"
+        Send "{Escape}"
         Debug("handoff: Escape sent")
         Sleep 50
 
@@ -364,7 +371,7 @@ Handoff() {
             ; Command Palette did not open (for example, its hotkey changed in
             ; the last two seconds). Give the text to Windows Search instead.
             TrayTip "Command Palette did not open, so your search went to Windows Search.", "PowerToys Start Search", "Iconi"
-            SendInput "{LWin}"
+            Send "{LWin}"
             WaitForStart(2)
             Sleep 150
         }
@@ -405,13 +412,13 @@ SendItem(item) {
     if (kind = "t") {
         if LastWasDeadKey {
             ; Type the first character as a key, so it combines with the dead key
-            SendInput "{Raw}" SubStr(value, 1, 1)
+            Send "{Raw}" SubStr(value, 1, 1)
             value := SubStr(value, 2)
         }
         if (value != "")
-            SendInput "{Blind}{Text}" value
+            Send "{Blind}{Text}" value
     } else if (value != "") {
-        SendInput value
+        Send value
     }
     LastWasDeadKey := (kind = "d")
     Debug("send: " item " (active=" ActiveProcessName() ")")

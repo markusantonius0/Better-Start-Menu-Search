@@ -44,7 +44,7 @@ Suites := Map(
         ["{Raw}zahl",       "zahl",      "Z (swapped with Y on QWERTZ) first"],
         ["{Raw}öffnen",     "öffnen",    "umlaut key first"],
         ["{Raw}/pfad",      "/pfad",     "Shift+7 (= /) first"],
-        ["<^>!q{Raw}mail",  "@mail",     "AltGr+Q (= @) first"],
+        ["{LCtrl down}{RAlt down}q{RAlt up}{LCtrl up}{Raw}mail", "@mail", "AltGr+Q (= @) first"],
         ["{Raw}mail@web",   "mail@web",  "AltGr symbol in the rest"],
         ["{Raw}Größe",      "Größe",     "umlaut and sharp s in the rest"]
     ]},
@@ -80,9 +80,8 @@ RunCase(keys, expected, desc, klid, capsLock := false) {
     SwitchLayoutOnTaskbar(klid)
     SetCapsLockState capsLock ? "On" : "Off"
 
-    Send "{LWin}"
-    if !WaitStart(5)
-        return CaseFail(desc, "Start Menu did not open")
+    if !OpenStart()
+        return CaseFail(desc, "Start Menu did not open" StartDiagnostics())
     Sleep 600
     if !SwitchLayout(klid)
         return CaseFail(desc, "keyboard layout " klid " is not active in Start (active: " ActiveLayout() ")")
@@ -110,9 +109,8 @@ NativeCase() {
     CloseAll()
     SwitchLayoutOnTaskbar("00000409")
 
-    Send "{LWin}"
-    if !WaitStart(5)
-        return CaseFail(desc, "Start Menu did not open")
+    if !OpenStart()
+        return CaseFail(desc, "Start Menu did not open" StartDiagnostics())
     Sleep 600
 
     SendEvent "{Raw}calc"
@@ -147,6 +145,29 @@ CaseFail(desc, why) {
 ; SearchApp.exe is Windows 10's search; SearchHost.exe is Windows 11's
 IsStartActive() {
     return WinActive("ahk_exe StartMenuExperienceHost.exe") || WinActive("ahk_exe SearchHost.exe") || WinActive("ahk_exe SearchApp.exe")
+}
+
+; Open Start with the Win key; if that doesn't work, try Ctrl+Esc
+OpenStart() {
+    Send "{LWin}"
+    if WaitStart(5)
+        return true
+    Log("NOTE  Win key did not open Start" StartDiagnostics() "; trying Ctrl+Esc")
+    Send "^{Esc}"
+    return WaitStart(5)
+}
+
+; What is on screen, for when Start does not open
+StartDiagnostics() {
+    info := ""
+    try info .= " | active: " WinGetProcessName("A") " class=" WinGetClass("A") " title=" WinGetTitle("A")
+    for exe in ["StartMenuExperienceHost.exe", "SearchHost.exe", "SearchApp.exe", "ShellExperienceHost.exe"] {
+        info .= " | " exe ": " (ProcessExist(exe) ? "running" : "not running")
+        for hwnd in WinGetList("ahk_exe " exe) {
+            try info .= " [" WinGetClass(hwnd) (DllCall("IsWindowVisible", "Ptr", hwnd) ? " visible" : "") "]"
+        }
+    }
+    return info
 }
 
 WaitStart(seconds) {
@@ -239,6 +260,15 @@ Screenshot(name) {
         . "$g=[System.Drawing.Graphics]::FromImage($m);"
         . "$g.CopyFromScreen($b.Left,$b.Top,0,0,$m.Size);"
         . "$m.Save('" file "')"
+    static thumbnails := 0
+    if (thumbnails < 2) {
+        thumbnails += 1
+        ps .= ";$t=New-Object System.Drawing.Bitmap $m,640,([int](640*$b.Height/$b.Width));"
+            . "$ms=New-Object System.IO.MemoryStream;$t.Save($ms,[System.Drawing.Imaging.ImageFormat]::Jpeg);"
+            . "[IO.File]::WriteAllText('" file ".b64',[Convert]::ToBase64String($ms.ToArray()))"
+    }
     try RunWait 'powershell.exe -NoProfile -NonInteractive -Command "' ps '"', , "Hide"
     Log("      screenshot: " file)
+    if FileExist(file ".b64")
+        Log("THUMB " FileRead(file ".b64"))
 }

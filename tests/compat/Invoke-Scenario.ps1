@@ -81,6 +81,17 @@ function Save-Screenshot([string]$Name) {
     } catch { Info "screenshot failed: $($_.Exception.Message)" }
 }
 
+function Invoke-Download([string]$Url, [string]$OutFile) {
+    for ($i = 1; ; $i++) {
+        try { Invoke-WebRequest $Url -OutFile $OutFile; return }
+        catch {
+            if ($i -ge 4) { throw }
+            Info "download failed ($($_.Exception.Message)), retrying"
+            Start-Sleep -Seconds (5 * $i)
+        }
+    }
+}
+
 function Wait-Until([scriptblock]$Condition, [int]$Seconds = 60) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
@@ -213,9 +224,14 @@ function Assert-Installed([string]$Dir) {
     Check (Wait-Until { Get-Process Microsoft.CmdPal.UI -ErrorAction SilentlyContinue } 120) 'Command Palette is running'
 }
 
-function Assert-Uninstalled([string]$Dir) {
-    Check (-not (Test-Path $Dir)) "install folder removed ($Dir)"
-    if (Test-Path $Dir) { Get-ChildItem $Dir -Recurse | ForEach-Object { Info "left behind: $($_.FullName)" } }
+function Assert-Uninstalled([string]$Dir, [switch]$AllowEmptyFolder) {
+    $left = @(if (Test-Path $Dir) { Get-ChildItem $Dir -Recurse -Force })
+    if ($AllowEmptyFolder -and (Test-Path $Dir) -and $left.Count -eq 0) {
+        Info "install folder is empty but still present (in use as another process's working folder)"
+    } else {
+        Check (-not (Test-Path $Dir)) "install folder removed ($Dir)"
+    }
+    $left | ForEach-Object { Info "left behind: $($_.FullName)" }
     Check (-not (Test-Path $StartupLnk)) 'startup shortcut removed'
     Check ((Get-Interceptor).Count -eq 0) 'interceptor stopped'
     Check (-not (Test-Path $UninstallKey)) 'uninstall entry removed'
@@ -223,7 +239,7 @@ function Assert-Uninstalled([string]$Dir) {
 
 # -- Typing tests -----------------------------------------------------------------
 
-function Invoke-Handoff([string]$Suite) {
+function Invoke-Handoff([string]$Suite, [switch]$InfoOnly) {
     Close-PopupWindows
     $ahk = (Get-Interceptor | Select-Object -First 1).ExecutablePath
     if (-not $ahk) { Fail "no interceptor running, cannot run typing suite '$Suite'"; return }
@@ -238,7 +254,8 @@ function Invoke-Handoff([string]$Suite) {
         Write-Host "  --- interceptor debug log for this suite ---"
         Get-Content $DebugLog | Select-Object -Skip $debugStart | Where-Object { $_ -notmatch ' check .* -> 0 ' } | ForEach-Object { Write-Host "  | $_" }
     }
-    Check ($p.ExitCode -eq 0) "typing suite '$Suite'"
+    if ($InfoOnly) { Info "typing suite '$Suite' exit code $($p.ExitCode) (not checked)" }
+    else { Check ($p.ExitCode -eq 0) "typing suite '$Suite'" }
 }
 
 function Add-TestKeyboardLayouts {
@@ -266,7 +283,7 @@ function Install-PrerequisitesWithoutWinget {
     foreach ($a in @(@{ Asset = $pt; Args = '/quiet /norestart' }, @{ Asset = $ahk; Args = '/silent' })) {
         $file = Join-Path $WorkDir $a.Asset.name
         Info "downloading $($a.Asset.browser_download_url)"
-        Invoke-WebRequest $a.Asset.browser_download_url -OutFile $file
+        Invoke-Download $a.Asset.browser_download_url $file
         $p = Start-Process $file -ArgumentList $a.Args -PassThru
         $null = $p.Handle
         $p.WaitForExit()
@@ -424,7 +441,7 @@ try {
             $released = @{}
             foreach ($v in '1.0.0', '1.0.1') {
                 $f = Join-Path $WorkDir "BetterStartMenuSearch-Setup-$v.exe"
-                Invoke-WebRequest "https://github.com/markusantonius0/Better-Start-Menu-Search/releases/download/v$v/BetterStartMenuSearch-Setup-$v.exe" -OutFile $f
+                Invoke-Download "https://github.com/markusantonius0/Better-Start-Menu-Search/releases/download/v$v/BetterStartMenuSearch-Setup-$v.exe" $f
                 $released[$v] = $f
             }
 
@@ -440,7 +457,7 @@ try {
             Step 'Upgrade to released v1.0.1'
             Check ((Install-App $released['1.0.1'] 'v1.0.1') -eq 0) 'v1.0.1 installer exit code 0'
             Assert-Installed $AppDir
-            Invoke-Handoff 'us'
+            Invoke-Handoff 'us' -InfoOnly   # the released v1.0.1 has the typing bugs fixed here
 
             Step 'Upgrade to this build'
             Check ((Install-App $Installer 'upgrade') -eq 0) 'installer exit code 0'
@@ -451,7 +468,10 @@ try {
 
             Step 'Uninstall'
             Uninstall-App $AppDir
-            Assert-Uninstalled $AppDir
+            # PowerToys started by the v1.0.0/v1.0.1 setup keeps the install folder
+            # as its working folder until it restarts, so Windows can't remove the
+            # (empty) folder yet. Fixed for installs made by this version.
+            Assert-Uninstalled $AppDir -AllowEmptyFolder
         }
 
         'cmdpal-not-running' {
