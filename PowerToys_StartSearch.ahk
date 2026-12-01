@@ -326,11 +326,13 @@ Handoff() {
 
         ; 2. Open Command Palette and wait for its search box. Its hotkey
         ;    toggles it, so if it was already open in the background the first
-        ;    press hides it: press again if it didn't come to the front.
+        ;    press hides it: then press again. (Only then: on a slow machine
+        ;    a second press could hide a Command Palette that is still opening.)
+        wasOpen := WinExist(CmdPalWindow)
         SummonCmdPal()
         ready := WaitForCmdPalReady(1)
-        if (!ready && WinExist(CmdPalWindow)) {
-            Debug("handoff: Command Palette not in front; pressing its hotkey again")
+        if (!ready && wasOpen && !WinExist(CmdPalWindow)) {
+            Debug("handoff: Command Palette was open in the background and got hidden; pressing its hotkey again")
             SummonCmdPal()
             ready := WaitForCmdPalReady(2)
         } else if !ready {

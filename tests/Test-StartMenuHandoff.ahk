@@ -25,6 +25,15 @@ global Failures := 0
 global ArtifactsDir := EnvGet("COMPAT_ARTIFACTS")
 global CmdPal := "ahk_exe Microsoft.CmdPal.UI.exe"
 
+; The ARM64 runner image keeps popping up a WSL console window and Windows'
+; full-screen privacy settings page, which take the focus; keep closing them
+ClosePopups() {
+    for exe in ["wsl.exe", "wslhost.exe", "UserOOBEBroker.exe", "WWAHost.exe"]
+        while ProcessExist(exe)
+            ProcessClose exe
+}
+SetTimer ClosePopups, 250
+
 SendLevel 1
 SetKeyDelay 30, 10
 SetStoreCapsLockMode false  ; type as a user would, with CapsLock in effect
@@ -151,11 +160,7 @@ IsStartActive() {
 ; Open Start with the Win key; if that doesn't work, try Ctrl+Esc, then the
 ; taskbar's "open Start" system command
 OpenStart() {
-    ; The ARM64 runner image can pop up a WSL console window or Windows'
-    ; full-screen privacy settings page at any time, which cover Start
-    for exe in ["wsl.exe", "wslhost.exe", "UserOOBEBroker.exe", "WWAHost.exe"]
-        while ProcessExist(exe)
-            ProcessClose exe
+    ClosePopups()
     Send "{LWin}"
     if WaitStart(5)
         return true
