@@ -189,7 +189,7 @@ PendingItems := ["tx"]
 QueueBackspace()
 AssertEq(PendingItems.Length, 0, "Backspace can erase the first key's character")
 QueueBackspace()
-AssertEq(Join(PendingItems), "k{Backspace}", "Backspace with nothing unsent is sent as a key")
+AssertEq(Join(PendingItems), "k{Blind}{Backspace}", "Backspace with nothing unsent is sent as a key")
 PendingItems := ["d{vkDC}"]
 QueueBackspace()
 AssertEq(PendingItems.Length, 0, "Backspace cancels a pending dead key")

@@ -351,15 +351,16 @@ QueueBackspace() {
             return
         }
     }
-    PendingItems.Push("k{Backspace}")   ; the character was sent already
+    PendingItems.Push("k{Blind}{Backspace}")   ; the character was sent already
 }
 
 ; Close Start, open Command Palette, and send everything typed into it.
 Handoff() {
     global HandoffActive
     try {
-        ; 1. Close Start / Windows Search
-        Send "{Escape}"
+        ; 1. Close Start / Windows Search. If only Shift is held (someone typing a
+        ;    capital or symbol right now), leave it alone so their next key keeps it.
+        Send ModifiersOtherThanShiftDown() ? "{Escape}" : "{Blind}{Escape}"
         Debug("handoff: Escape sent")
         Sleep 50
 
@@ -422,6 +423,10 @@ SendItem(item) {
     }
     LastWasDeadKey := (kind = "d")
     Debug("send: " item " (active=" ActiveProcessName() ")")
+}
+
+ModifiersOtherThanShiftDown() {
+    return GetKeyState("Ctrl") || GetKeyState("Alt") || GetKeyState("LWin") || GetKeyState("RWin")
 }
 
 ; Wait for the Command Palette window to become active. Returns true if it did.

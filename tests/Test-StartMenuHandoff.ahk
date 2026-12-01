@@ -147,13 +147,18 @@ IsStartActive() {
     return WinActive("ahk_exe StartMenuExperienceHost.exe") || WinActive("ahk_exe SearchHost.exe") || WinActive("ahk_exe SearchApp.exe")
 }
 
-; Open Start with the Win key; if that doesn't work, try Ctrl+Esc
+; Open Start with the Win key; if that doesn't work, try Ctrl+Esc, then the
+; taskbar's "open Start" system command
 OpenStart() {
     Send "{LWin}"
     if WaitStart(5)
         return true
     Log("NOTE  Win key did not open Start" StartDiagnostics() "; trying Ctrl+Esc")
     Send "^{Esc}"
+    if WaitStart(5)
+        return true
+    Log("NOTE  Ctrl+Esc did not open Start; trying the taskbar's SC_TASKLIST command")
+    try PostMessage 0x112, 0xF130, 0, , "ahk_class Shell_TrayWnd"   ; WM_SYSCOMMAND, SC_TASKLIST
     return WaitStart(5)
 }
 

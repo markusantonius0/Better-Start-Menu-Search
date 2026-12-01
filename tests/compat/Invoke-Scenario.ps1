@@ -130,9 +130,10 @@ function Start-PowerToys([string]$Exe = (Get-PowerToysExe)) {
     Close-PopupWindows
 }
 
-# PowerToys' first-run / settings window could take the focus during typing tests
+# PowerToys' first-run / settings window (and, on the ARM64 runner image, a WSL
+# console window) could take the focus during typing tests
 function Close-PopupWindows {
-    Get-Process -Name 'PowerToys.Settings', 'PowerToys.OOBE' -ErrorAction SilentlyContinue |
+    Get-Process -Name 'PowerToys.Settings', 'PowerToys.OOBE', 'wsl', 'wslhost' -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
@@ -180,7 +181,11 @@ function Install-App([string]$Exe, [string]$Label) {
 }
 
 function Uninstall-App([string]$Dir) {
+    # Use the uninstaller Windows has registered (what Settings > Apps and WinGet run)
     $u = Join-Path $Dir 'unins000.exe'
+    $reg = Get-ItemProperty $UninstallKey -ErrorAction SilentlyContinue
+    if ($reg -and $reg.UninstallString) { $u = $reg.UninstallString.Trim('"') }
+    Info "uninstaller: $u"
     if (-not (Test-Path $u)) { Fail "uninstaller not found at $u"; return }
     $p = Start-Process $u -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru
     $null = $p.Handle
