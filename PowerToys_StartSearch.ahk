@@ -328,15 +328,22 @@ Handoff() {
         ;    toggles it, so if it was already open in the background the first
         ;    press hides it: then press again. (Only then: on a slow machine
         ;    a second press could hide a Command Palette that is still opening.)
+        ;    If it opens but Windows keeps it behind other windows (focus
+        ;    rules right after Start closes), bring it to the front.
         wasOpen := WinExist(CmdPalWindow)
         SummonCmdPal()
         ready := WaitForCmdPalReady(1)
         if (!ready && wasOpen && !WinExist(CmdPalWindow)) {
             Debug("handoff: Command Palette was open in the background and got hidden; pressing its hotkey again")
             SummonCmdPal()
-            ready := WaitForCmdPalReady(2)
-        } else if !ready {
-            ready := WaitForCmdPalReady(2)
+            ready := WaitForCmdPalReady(1)
+        }
+        if (!ready && !WinExist(CmdPalWindow))
+            ready := WaitForCmdPalReady(2)   ; still starting up
+        if (!ready && WinExist(CmdPalWindow)) {
+            Debug("handoff: Command Palette is open but not in front; activating it")
+            try WinActivate CmdPalWindow
+            ready := WaitForCmdPalReady(1)
         }
         Debug("handoff: sent " CmdPalHotkey ", Command Palette " (ready ? "ready" : "did not open") " (active=" ActiveProcessName() ")")
         if !ready {
