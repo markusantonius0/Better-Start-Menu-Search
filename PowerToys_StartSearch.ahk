@@ -51,6 +51,10 @@ global CmdPalWindow := "ahk_exe " CmdPalExe
 global CmdPalHotkey := "!#{Space}"
 global CmdPalSettingsStamp := ""
 global CmdPalRunning := false
+; Time Command Palette's search box needs after its window activates. ARM64
+; machines run Command Palette natively but AutoHotkey under x64 emulation and
+; need longer.
+global SearchBoxDelay := IsArm64() ? 600 : 250
 global UserSuspended := false
 
 ; Typing capture
@@ -63,6 +67,16 @@ global LastActivity := 0     ; A_TickCount of the last change in the typed text
 ; Optional diagnostics: set the environment variable CMDPAL_STARTSEARCH_DEBUG=1
 ; to log key events to %TEMP%\CmdPalStartSearch-debug.log
 global DebugLogFile := EnvGet("CMDPAL_STARTSEARCH_DEBUG") ? A_Temp "\CmdPalStartSearch-debug.log" : ""
+
+IsArm64() {
+    ; IsWow64Process2 reports the native machine even from an emulated process
+    try {
+        process := 0, native := 0
+        if DllCall("IsWow64Process2", "Ptr", DllCall("GetCurrentProcess", "Ptr"), "UShort*", &process, "UShort*", &native)
+            return native = 0xAA64
+    }
+    return false
+}
 
 Debug(msg) {
     if (DebugLogFile != "")
@@ -422,8 +436,7 @@ WaitForCmdPalReady(seconds) {
     if !WinWaitActive(CmdPalWindow, , seconds)
         return false
     ; Give the WinUI3 XAML tree time to render and focus the search box
-    ; (slower machines, e.g. ARM64 running x64 AutoHotkey, need the margin)
-    Sleep 250
+    Sleep SearchBoxDelay
     return true
 }
 
