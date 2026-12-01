@@ -1,0 +1,88 @@
+name: Compatibility
+
+# Installs and uses CmdPal Start Search on clean Windows machines in the
+# situations other people's PCs are in: different Windows versions and CPU
+# architectures, non-US keyboard layouts, software already installed, custom
+# hotkeys, manual installs from unusual paths, upgrades, and missing pieces.
+# See tests/compat/Invoke-Scenario.ps1 for what each scenario checks.
+
+on:
+  push:
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build installer
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress --yes
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          # A version above the latest release, so the upgrade scenario is a real upgrade
+          & iscc "/DMyAppVersion=1.0.2" "/Odist" "installer\CmdPalStartSearch.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: dist/*.exe
+
+  scenario:
+    name: ${{ matrix.scenario }} (${{ matrix.os }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows 11-style shell (Server 2025), x64
+          - { os: windows-2025, scenario: fresh }
+          # Windows 10-style shell (Server 2022, build 20348), x64
+          - { os: windows-2022, scenario: fresh }
+          # Windows 11 on ARM64 (x64 AutoHotkey under emulation)
+          - { os: windows-11-arm, scenario: fresh }
+          - { os: windows-2025, scenario: existing-prereqs }
+          - { os: windows-2025, scenario: custom-hotkey }
+          - { os: windows-2025, scenario: manual-unicode-path }
+          - { os: windows-2025, scenario: upgrade }
+          - { os: windows-2025, scenario: cmdpal-not-running }
+          - { os: windows-2025, scenario: no-winget }
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download installer
+        uses: actions/download-artifact@v4
+        with:
+          name: installer
+          path: dist
+
+      - name: Run scenario
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem dist\*.exe | Select-Object -First 1).FullName
+          ./tests/compat/Invoke-Scenario.ps1 -Scenario '${{ matrix.scenario }}' -Installer $installer
+
+      - name: Upload logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-${{ matrix.scenario }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/compat-artifacts
+          if-no-files-found: ignore

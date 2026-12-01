@@ -19,7 +19,7 @@ jobs:
         shell: powershell
         run: |
           $failed = $false
-          foreach ($s in Get-ChildItem -Filter *.ps1) {
+          foreach ($s in @(Get-ChildItem -Filter *.ps1) + @(Get-ChildItem -Recurse tests, winget -Filter *.ps1)) {
               $tokens = $null; $errors = $null
               [System.Management.Automation.Language.Parser]::ParseFile($s.FullName, [ref]$tokens, [ref]$errors) | Out-Null
               if ($errors) {
@@ -39,14 +39,17 @@ jobs:
           Invoke-WebRequest "https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.19/AutoHotkey_2.0.19.zip" -OutFile $zip
           Expand-Archive $zip -DestinationPath (Join-Path $env:RUNNER_TEMP "ahk")
 
-      - name: Validate AutoHotkey script
+      - name: Validate AutoHotkey scripts
         shell: pwsh
         run: |
           $ahk = Join-Path $env:RUNNER_TEMP "ahk\AutoHotkey64.exe"
-          $p = Start-Process -FilePath $ahk -ArgumentList '/ErrorStdOut /Validate "PowerToys_StartSearch.ahk"' -Wait -PassThru -NoNewWindow -RedirectStandardError ahk-errors.txt
-          Get-Content ahk-errors.txt -ErrorAction SilentlyContinue
-          if ($p.ExitCode -ne 0) { throw "AHK validation failed (exit code $($p.ExitCode))" }
-          Write-Host "OK: PowerToys_StartSearch.ahk"
+          $failed = $false
+          foreach ($f in @("PowerToys_StartSearch.ahk") + @(Get-ChildItem tests -Filter *.ahk | ForEach-Object { "tests\$($_.Name)" })) {
+              $p = Start-Process -FilePath $ahk -ArgumentList "/ErrorStdOut /Validate `"$f`"" -Wait -PassThru -NoNewWindow -RedirectStandardError ahk-errors.txt
+              Get-Content ahk-errors.txt -ErrorAction SilentlyContinue
+              if ($p.ExitCode -ne 0) { Write-Host "FAILED: $f (exit code $($p.ExitCode))"; $failed = $true } else { Write-Host "OK: $f" }
+          }
+          if ($failed) { throw "AHK validation failed" }
 
       - name: Run AutoHotkey runtime tests
         shell: pwsh

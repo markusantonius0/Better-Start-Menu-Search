@@ -1,60 +1,231 @@
 #Requires AutoHotkey v2.0
+#SingleInstance Off
 ; ==============================================================================
-; End-to-end test: with the interceptor and PowerToys Command Palette running,
-; open the Start Menu, type a query quickly, and verify Command Palette opens
-; with the full query in its search box.
+; End-to-end test of the Start Menu -> Command Palette handoff, done the way a
+; user does it: open Start, type a query quickly, and check what ends up in
+; Command Palette's search box.
 ;
-; Input is sent at SendLevel 1 so the interceptor (a separate AHK process whose
-; hotkeys have InputLevel 0) treats it like physical typing.
-; Exit code: 0 = pass, 1 = fail. Results go to stdout.
+; Usage:  AutoHotkey64.exe /ErrorStdOut Test-StartMenuHandoff.ahk [suite]
+;   us      US English layout (default)
+;   de      German QWERTZ layout: umlauts, Z position, Shift+7 = /, AltGr+Q = @
+;   fr      French AZERTY layout: digits need Shift, e-acute and ( are unshifted
+;   native  Command Palette is NOT running: typing must stay in Windows Search
+;
+; Keys are sent at SendLevel 1, so the interceptor (a separate AHK process
+; whose hotkeys have InputLevel 0) treats them like physical typing.
+; Set COMPAT_ARTIFACTS to a folder to get a screenshot of each failure.
+; Exit code: 0 = all cases passed, 1 = a case failed. Results go to stdout.
 ; ==============================================================================
 
+FileEncoding "UTF-8"
 Log(msg) => FileAppend(msg "`n", "*")
+Quote(s) => "[" s "]"
 
-Fail(msg) {
-    Log("FAIL  " msg)
-    try Log("      active window: " WinGetTitle("A") " (" WinGetProcessName("A") ")")
-    ExitApp 1
+global Failures := 0
+global ArtifactsDir := EnvGet("COMPAT_ARTIFACTS")
+global CmdPal := "ahk_exe Microsoft.CmdPal.UI.exe"
+
+SendLevel 1
+SetKeyDelay 30, 10
+
+; Each case: [keys to type (Send syntax), expected search box text, description]
+Suites := Map(
+    "us", {klid: "00000409", cases: [
+        ["{Raw}calc",      "calc",      "lowercase word"],
+        ["{Raw}Notepad 2", "Notepad 2", "shifted first letter, space and digit"],
+        ["{Raw}1+1=2",     "1+1=2",     "digit first, shifted symbol in the rest"],
+        ["{Raw}(test)",    "(test)",    "shifted symbol first"]
+    ]},
+    "de", {klid: "00000407", cases: [
+        ["{Raw}zahl",      "zahl",      "Z (swapped with Y on QWERTZ) first"],
+        ["{Raw}öffnen",    "öffnen",    "umlaut key first"],
+        ["{Raw}/pfad",     "/pfad",     "Shift+7 (= /) first"],
+        ["<^>!q{Raw}mail", "@mail",     "AltGr+Q (= @) first"],
+        ["{Raw}Größe",     "Größe",     "umlaut and sharp s in the rest"]
+    ]},
+    "fr", {klid: "0000040C", cases: [
+        ["{Raw}azerty",    "azerty",    "A (swapped with Q on AZERTY) first"],
+        ["{Raw}école",     "école",     "e-acute (unshifted 2 key) first"],
+        ["{Raw}1er",       "1er",       "digit (Shift+& key) first"],
+        ["{Raw}(test)",    "(test)",    "( (unshifted 5 key) first"]
+    ]}
+)
+
+suiteName := A_Args.Length ? A_Args[1] : "us"
+if (suiteName = "native") {
+    NativeCase()
+} else if Suites.Has(suiteName) {
+    suite := Suites[suiteName]
+    Log("Suite " suiteName " (keyboard layout " suite.klid ")")
+    for c in suite.cases
+        RunCase(c[1], c[2], c[3], suite.klid)
+    CloseAll()
+    SwitchLayoutOnTaskbar("00000409")
+} else {
+    Log("Unknown suite: " suiteName)
+    ExitApp 2
+}
+Log(Failures ? "RESULT  " Failures " case(s) failed" : "RESULT  all cases passed")
+ExitApp Failures ? 1 : 0
+
+; --- Cases ---------------------------------------------------------------------
+
+RunCase(keys, expected, desc, klid) {
+    CloseAll()
+    SwitchLayoutOnTaskbar(klid)
+
+    Send "{LWin}"
+    if !WaitStart(5)
+        return CaseFail(desc, "Start Menu did not open")
+    Sleep 600
+    if !SwitchLayout(klid)
+        return CaseFail(desc, "keyboard layout " klid " is not active in Start (active: " ActiveLayout() ")")
+
+    SendEvent keys
+    if !WinWaitActive(CmdPal, , 6)
+        return CaseFail(desc, "Command Palette did not become active (active: " ActiveProcess() ")")
+    Sleep 1200
+
+    got := ReadSearchText()
+    if (got == expected)
+        Log("PASS  " desc ": " Quote(got))
+    else
+        CaseFail(desc, "search box contained " Quote(got) ", expected " Quote(expected))
 }
 
-query := "calc"
-SendLevel 1
-SetKeyDelay 25, 10
+; Command Palette is not running: Start must keep the focus and Windows Search
+; must get the text, exactly as if the interceptor were not installed.
+NativeCase() {
+    desc := "typing in Start while Command Palette is not running"
+    if ProcessExist("Microsoft.CmdPal.UI.exe")
+        Log("NOTE  Command Palette is running; this suite expects it to be stopped")
+    CloseAll()
+    SwitchLayoutOnTaskbar("00000409")
 
-if !WinExist("ahk_exe Microsoft.CmdPal.UI.exe") && !ProcessExist("Microsoft.CmdPal.UI.exe")
-    Log("NOTE  Command Palette process not detected before test")
+    Send "{LWin}"
+    if !WaitStart(5)
+        return CaseFail(desc, "Start Menu did not open")
+    Sleep 600
 
-; Make sure nothing else is in the way
-Send "{Escape}"
-Sleep 300
+    SendEvent "{Raw}calc"
+    t0 := A_TickCount
+    while (A_TickCount - t0 < 2500) {
+        if !IsStartActive()
+            return CaseFail(desc, "Start/Search lost the focus " (A_TickCount - t0) "ms after typing (active: " ActiveProcess() ")")
+        Sleep 50
+    }
+    Log("PASS  " desc ": Start/Search kept the focus")
 
-; 1. Open Start
-Send "{LWin}"
-if !WinWaitActive("ahk_exe StartMenuExperienceHost.exe", , 5)
-    && !WinWaitActive("ahk_exe SearchHost.exe", , 1)
-    Fail("Start Menu did not open")
-Log("PASS  Start Menu opened (" WinGetProcessName("A") ")")
-Sleep 700
+    got := ReadSearchText()
+    if (got = "")
+        Log("INFO  could not read the Windows Search box")
+    else if (got == "calc")
+        Log("PASS  Windows Search box contains " Quote(got))
+    else
+        CaseFail(desc, "Windows Search box contained " Quote(got) ", expected [calc]")
+    CloseAll()
+}
 
-; 2. Type the query quickly (exercises the keystroke buffering during handoff)
-SendEvent query
+CaseFail(desc, why) {
+    global Failures
+    Failures += 1
+    Log("FAIL  " desc ": " why)
+    Screenshot("fail-" A_TickCount)
+    CloseAll()
+}
 
-; 3. Command Palette should take over
-if !WinWaitActive("ahk_exe Microsoft.CmdPal.UI.exe", , 5)
-    Fail("Command Palette did not become active after typing in Start")
-Log("PASS  Command Palette became active")
+; --- Helpers -------------------------------------------------------------------
 
-; 4. Read back the search box text via the clipboard
-Sleep 1000
-A_Clipboard := ""
-SendLevel 0
-Send "^a^c"
-ClipWait 2
-got := A_Clipboard
-if (got != query)
-    Fail("search box contained [" got "], expected [" query "]")
-Log("PASS  search box contains [" got "]")
+; SearchApp.exe is Windows 10's search; SearchHost.exe is Windows 11's
+IsStartActive() {
+    return WinActive("ahk_exe StartMenuExperienceHost.exe") || WinActive("ahk_exe SearchHost.exe") || WinActive("ahk_exe SearchApp.exe")
+}
 
-Send "{Escape}"
-Log("PASS  end-to-end handoff")
-ExitApp 0
+WaitStart(seconds) {
+    deadline := A_TickCount + seconds * 1000
+    while (A_TickCount < deadline) {
+        if IsStartActive()
+            return true
+        Sleep 50
+    }
+    return false
+}
+
+ActiveProcess() {
+    try return WinGetProcessName("A")
+    return "nothing"
+}
+
+ReadSearchText() {
+    A_Clipboard := ""
+    SendLevel 0
+    Send "^a^c"
+    SendLevel 1
+    ClipWait 2
+    return A_Clipboard
+}
+
+; Clear Command Palette's search box and close it, and close Start.
+CloseAll() {
+    SendLevel 0
+    if WinActive(CmdPal) {
+        Send "^a{Delete}"
+        Sleep 100
+    }
+    Loop 3 {
+        if !WinActive(CmdPal) && !IsStartActive()
+            break
+        Send "{Escape}"
+        Sleep 300
+    }
+    SendLevel 1
+    Sleep 300
+}
+
+; Language ID (low word of the HKL) of the foreground window's thread
+ActiveLayout() {
+    hwnd := WinExist("A")
+    if !hwnd
+        return "none"
+    tid := DllCall("GetWindowThreadProcessId", "Ptr", hwnd, "Ptr", 0, "UInt")
+    return Format("{:04X}", DllCall("GetKeyboardLayout", "UInt", tid, "Ptr") & 0xFFFF)
+}
+
+; Switch the input layout the way the language switcher does: ask the
+; foreground window to change it. With Windows' default per-user input mode
+; the new layout then applies to every window, Start and Command Palette too.
+SwitchLayout(klid) {
+    lang := SubStr(klid, -4)
+    if (ActiveLayout() = lang)
+        return true
+    hkl := DllCall("LoadKeyboardLayout", "Str", klid, "UInt", 1, "Ptr")  ; KLF_ACTIVATE
+    Loop 3 {
+        try PostMessage 0x50, 0, hkl, , "A"  ; WM_INPUTLANGCHANGEREQUEST
+        Loop 10 {
+            Sleep 100
+            if (ActiveLayout() = lang)
+                return true
+        }
+    }
+    return false
+}
+
+SwitchLayoutOnTaskbar(klid) {
+    try WinActivate "ahk_class Shell_TrayWnd"
+    Sleep 200
+    SwitchLayout(klid)
+}
+
+Screenshot(name) {
+    if (ArtifactsDir = "")
+        return
+    file := ArtifactsDir "\" name ".png"
+    ps := "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+        . "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;"
+        . "$m=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
+        . "$g=[System.Drawing.Graphics]::FromImage($m);"
+        . "$g.CopyFromScreen($b.Left,$b.Top,0,0,$m.Size);"
+        . "$m.Save('" file "')"
+    try RunWait 'powershell.exe -NoProfile -NonInteractive -Command "' ps '"', , "Hide"
+    Log("      screenshot: " file)
+}
