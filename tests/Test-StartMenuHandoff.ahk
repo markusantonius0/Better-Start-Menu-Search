@@ -27,21 +27,26 @@ global CmdPal := "ahk_exe Microsoft.CmdPal.UI.exe"
 
 SendLevel 1
 SetKeyDelay 30, 10
+SetStoreCapsLockMode false  ; type as a user would, with CapsLock in effect
 
-; Each case: [keys to type (Send syntax), expected search box text, description]
+; Each case: [keys to type (Send syntax), expected search box text, description,
+;             optional "capslock" to type with CapsLock on]
 Suites := Map(
     "us", {klid: "00000409", cases: [
-        ["{Raw}calc",      "calc",      "lowercase word"],
-        ["{Raw}Notepad 2", "Notepad 2", "shifted first letter, space and digit"],
-        ["{Raw}1+1=2",     "1+1=2",     "digit first, shifted symbol in the rest"],
-        ["{Raw}(test)",    "(test)",    "shifted symbol first"]
+        ["{Raw}calc",       "calc",      "lowercase word"],
+        ["{Raw}Notepad 2",  "Notepad 2", "shifted first letter, space and digit"],
+        ["{Raw}1+1=2",      "1+1=2",     "digit first, shifted symbol in the rest"],
+        ["{Raw}(test)",     "(test)",    "shifted symbol first"],
+        ["calx{Backspace}c", "calc",     "Backspace typed during the switch"],
+        ["{vk43}{vk41}{vk4C}{vk43}", "CALC", "CapsLock on (keys c-a-l-c)", "capslock"]
     ]},
     "de", {klid: "00000407", cases: [
-        ["{Raw}zahl",      "zahl",      "Z (swapped with Y on QWERTZ) first"],
-        ["{Raw}öffnen",    "öffnen",    "umlaut key first"],
-        ["{Raw}/pfad",     "/pfad",     "Shift+7 (= /) first"],
-        ["<^>!q{Raw}mail", "@mail",     "AltGr+Q (= @) first"],
-        ["{Raw}Größe",     "Größe",     "umlaut and sharp s in the rest"]
+        ["{Raw}zahl",       "zahl",      "Z (swapped with Y on QWERTZ) first"],
+        ["{Raw}öffnen",     "öffnen",    "umlaut key first"],
+        ["{Raw}/pfad",      "/pfad",     "Shift+7 (= /) first"],
+        ["<^>!q{Raw}mail",  "@mail",     "AltGr+Q (= @) first"],
+        ["{Raw}mail@web",   "mail@web",  "AltGr symbol in the rest"],
+        ["{Raw}Größe",      "Größe",     "umlaut and sharp s in the rest"]
     ]},
     "fr", {klid: "0000040C", cases: [
         ["{Raw}azerty",    "azerty",    "A (swapped with Q on AZERTY) first"],
@@ -58,7 +63,7 @@ if (suiteName = "native") {
     suite := Suites[suiteName]
     Log("Suite " suiteName " (keyboard layout " suite.klid ")")
     for c in suite.cases
-        RunCase(c[1], c[2], c[3], suite.klid)
+        RunCase(c[1], c[2], c[3], suite.klid, c.Length >= 4 && c[4] = "capslock")
     CloseAll()
     SwitchLayoutOnTaskbar("00000409")
 } else {
@@ -70,9 +75,10 @@ ExitApp Failures ? 1 : 0
 
 ; --- Cases ---------------------------------------------------------------------
 
-RunCase(keys, expected, desc, klid) {
+RunCase(keys, expected, desc, klid, capsLock := false) {
     CloseAll()
     SwitchLayoutOnTaskbar(klid)
+    SetCapsLockState capsLock ? "On" : "Off"
 
     Send "{LWin}"
     if !WaitStart(5)
@@ -168,6 +174,11 @@ ReadSearchText() {
 ; Clear Command Palette's search box and close it, and close Start.
 CloseAll() {
     SendLevel 0
+    SetCapsLockState "Off"
+    ; AltGr presses can leave Ctrl/Alt logically down on AltGr layouts
+    for k in ["LCtrl", "RCtrl", "LAlt", "RAlt", "LShift", "RShift"]
+        if GetKeyState(k)
+            Send "{Blind}{" k " up}"
     if WinActive(CmdPal) {
         Send "^a{Delete}"
         Sleep 100

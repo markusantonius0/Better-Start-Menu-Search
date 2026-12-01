@@ -91,14 +91,16 @@ A lightweight [AutoHotkey v2](https://www.autohotkey.com/) script runs in the ba
 
 ```
 User presses Win          → Start Menu opens normally
-User types a character    → AHK intercepts the keystroke
+User types a key          → AHK catches the keystroke (by key, not by character)
                           → Sends Escape to dismiss Start Menu
-                          → Sends your CmdPal hotkey (default Win+Alt+Space)
-                          → Buffers any fast-typed characters during the switch
-                          → Sends all buffered text into CmdPal's search box
+                          → Sends your CmdPal hotkey (read from Command Palette's settings)
+                          → Queues every key typed during the switch, in order
+                          → Replays the queued keys into CmdPal's search box
 ```
 
-The script only activates when `StartMenuExperienceHost.exe` or `SearchHost.exe` has focus. All other applications and keyboard shortcuts (`Win+E`, `Win+L`, `Alt+Tab`, etc.) are completely unaffected.
+Because the keys themselves are replayed, Windows turns them into characters with your own keyboard layout, so AltGr symbols, accents and dead keys come out as you typed them, and fast typing is never lost or reordered.
+
+The script only activates while Start or Windows Search has focus (`StartMenuExperienceHost.exe`, `SearchHost.exe`, or `SearchApp.exe` on Windows 10) **and** Command Palette is running. If PowerToys is closed, Start and Windows Search work exactly as normal. All other applications and keyboard shortcuts (`Win+E`, `Win+L`, `Alt+Tab`, etc.) are unaffected.
 
 ## System Tray
 
@@ -132,7 +134,8 @@ All prerequisites are installed automatically by `Setup.ps1` via [winget](https:
 | `LICENSE` | MIT License |
 | `.gitignore` | Ignores temporary and local workspace files |
 | `.github/workflows/validate.yml` | CI: syntax checks, AHK runtime tests, and a silent install/uninstall end-to-end test |
-| `tests/` | AutoHotkey test scripts run by CI |
+| `.github/workflows/compat.yml` | CI: compatibility matrix (Windows versions, ARM64, keyboard layouts, upgrades, and more) |
+| `tests/` | AutoHotkey test scripts and `compat/Invoke-Scenario.ps1`, run by CI |
 | `.github/workflows/release.yml` | Builds and attaches versioned installers to tagged GitHub releases |
 
 ## FAQ
@@ -144,10 +147,16 @@ No. It's a user-space script that intercepts keystrokes only when the Start Menu
 No. The hotkeys are context-sensitive — they only activate when the Start Menu or Windows Search is the active window.
 
 **Q: What if I change my Command Palette hotkey?**
-Re-run `Setup.ps1` — it reads your CmdPal settings and writes the hotkey to `settings.ini`, which the script reads at startup.
+Nothing to do. The script reads the hotkey from Command Palette's own settings and picks up changes within a couple of seconds.
 
-**Q: I typed in Start but nothing happened / Windows Search opened instead.**
-Command Palette didn't open in time. Make sure PowerToys is running and Command Palette is enabled (PowerToys Settings → Command Palette), then re-run `Setup.ps1` so the script uses your current CmdPal hotkey. When this happens the script shows a notification and passes your text to Windows Search, so no keystrokes are lost.
+**Q: Does it work with non-US keyboards?**
+Yes. Keys are replayed rather than translated, so German, French, and other layouts (including AltGr characters like `@` or `€`) type exactly what you pressed.
+
+**Q: I typed in Start but Windows Search kept the text.**
+Command Palette isn't running (PowerToys is closed or Command Palette is turned off), so the script stays out of the way. Start PowerToys and make sure Command Palette is enabled in PowerToys Settings. If Command Palette is running but doesn't open, the script shows a notification and gives your text to Windows Search, so nothing is lost.
+
+**Q: Setup said it did not finish.**
+The details are in `%TEMP%\CmdPalStartSearch-Setup.log`. The most common causes are no internet connection or no `winget`; in that case, install [PowerToys](https://aka.ms/installpowertoys) and [AutoHotkey v2](https://www.autohotkey.com/) yourself, then run **Configure CmdPal Start Search** from the Start menu (or `Setup.bat`).
 
 **Q: Does it work with the Win key held for other shortcuts?**
 Yes. Only single keypresses while the Start Menu is open are intercepted. Holding `Win` and pressing `E`, `D`, `L`, etc. works exactly as before.

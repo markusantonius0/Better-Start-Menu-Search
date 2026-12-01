@@ -1,11 +1,12 @@
 ﻿#Requires AutoHotkey v2.0
 #SingleInstance Force
 Persistent()
+; Replayed keys must honor CapsLock like the user's own typing, so don't let
+; Send turn CapsLock off while sending
+SetStoreCapsLockMode false
 
 ; ==============================================================================
 ; PowerToys Command Palette - Start Menu Search Interceptor
-;
-; Mode: Option 1 (Type-to-Search Handoff)
 ;
 ; Workflow:
 ; 1. Pressing Win opens the Windows Start Menu normally for pinned apps & power.
@@ -14,21 +15,36 @@ Persistent()
 ;    into the Command Palette search field.
 ; 3. Win + S and Win + Q directly invoke Command Palette.
 ;
+; When Command Palette is not running (PowerToys closed), nothing is
+; intercepted and Windows Search works exactly as usual.
+;
+; How keys get to Command Palette: typing keys are caught by their virtual-key
+; code (not by character), and every key typed until Command Palette is ready
+; goes into one queue that is replayed, in order, as the same keystrokes. Windows
+; then produces the characters for the user's own keyboard layout, including
+; AltGr symbols and dead keys, and nothing typed during the switch is lost.
+;
 ; NOTE: Keep this file ASCII-only. Windows PowerShell 5.1 and some editors
 ; mangle non-ASCII characters when the file is read without a BOM.
 ; ==============================================================================
 
-; --- Configuration -------------------------------------------------------------
+; --- State ---------------------------------------------------------------------
 
-; CmdPal hotkey in AutoHotkey Send syntax. Setup.ps1 detects your configured
-; Command Palette hotkey and writes it to settings.ini next to this script.
-; Default: Win + Alt + Space.
-global CmdPalHotkey := IniRead(A_ScriptDir "\settings.ini", "CmdPal", "Hotkey", "!#{Space}")
-global CmdPalWindow := "ahk_exe Microsoft.CmdPal.UI.exe"
+global CmdPalExe := "Microsoft.CmdPal.UI.exe"
+global CmdPalWindow := "ahk_exe " CmdPalExe
 
-; Set while a handoff is running so that keys typed during the transition are
-; buffered by the InputHook instead of re-triggering the handoff hotkeys.
+; Command Palette's hotkey in AutoHotkey Send syntax. Read from Command
+; Palette's own settings and re-read when they change, so changing the hotkey
+; in PowerToys needs no extra step. Fallbacks: settings.ini (written by
+; Setup.ps1), then the default Win + Alt + Space.
+global CmdPalHotkey := "!#{Space}"
+global CmdPalSettingsStamp := ""
+global CmdPalRunning := false
+
+; While a handoff runs, every key the user types is caught by the hotkeys below
+; and queued here (in Send syntax) to be replayed into Command Palette.
 global HandoffActive := false
+global PendingKeys := []
 
 A_IconTip := "PowerToys Command Palette - Start Search"
 
@@ -53,166 +69,246 @@ ToggleSuspend(*) {
     }
 }
 
-; Check whether the Start Menu or Search Host currently has focus
-IsStartOrSearchActive(*) {
-    if HandoffActive
-        return false
-    return WinActive("ahk_exe StartMenuExperienceHost.exe")
-        || WinActive("ahk_exe SearchHost.exe")
+; --- Command Palette state -----------------------------------------------------
+
+; Runs every 2 seconds: is Command Palette running, and what is its hotkey?
+UpdateCmdPalState() {
+    global CmdPalRunning, CmdPalHotkey, CmdPalSettingsStamp
+    CmdPalRunning := ProcessExist(CmdPalExe) != 0
+
+    file := FindCmdPalSettings()
+    stamp := ""
+    if (file != "")
+        try stamp := file "|" FileGetTime(file, "M") "|" FileGetSize(file)
+    if (stamp = CmdPalSettingsStamp)
+        return
+    CmdPalSettingsStamp := stamp
+
+    sendKeys := ""
+    if (stamp != "")
+        try sendKeys := ParseCmdPalHotkey(FileRead(file, "UTF-8"))
+    if (sendKeys = "")
+        sendKeys := IniRead(A_ScriptDir "\settings.ini", "CmdPal", "Hotkey", "!#{Space}")
+    CmdPalHotkey := sendKeys
 }
 
-; Summon PowerToys Command Palette
+FindCmdPalSettings() {
+    Loop Files EnvGet("LOCALAPPDATA") "\Packages\Microsoft.CommandPalette*", "D" {
+        file := A_LoopFileFullPath "\LocalState\settings.json"
+        if FileExist(file)
+            return file
+    }
+    return ""
+}
+
+; Build a Send string from the top-level "Hotkey" object of Command Palette's
+; settings, e.g. {"win":true,"alt":true,"code":32} -> "#!{vk20}".
+; Returns "" when there is no usable hotkey.
+ParseCmdPalHotkey(json) {
+    body := JsonTopLevelObject(json, "Hotkey")
+    if (body = "" || !RegExMatch(body, 'i)"code"\s*:\s*(\d+)', &code) || code[1] = 0)
+        return ""
+    mods := ""
+    for pair in [["win", "#"], ["ctrl", "^"], ["alt", "!"], ["shift", "+"]]
+        if RegExMatch(body, 'i)"' pair[1] '"\s*:\s*true')
+            mods .= pair[2]
+    return mods "{vk" Format("{:02X}", Integer(code[1])) "}"
+}
+
+; Contents of the top-level member `name` when it is a flat object ("" if not
+; found). Skips strings and tracks nesting, so "Hotkey" objects nested inside
+; other settings (e.g. per-command hotkeys) are ignored.
+JsonTopLevelObject(json, name) {
+    depth := 0
+    i := 1
+    n := StrLen(json)
+    while (i <= n) {
+        ch := SubStr(json, i, 1)
+        if (ch = '"') {
+            j := i + 1
+            while (j <= n) {
+                c := SubStr(json, j, 1)
+                if (c = "\")
+                    j += 2
+                else if (c = '"')
+                    break
+                else
+                    j += 1
+            }
+            key := SubStr(json, i + 1, j - i - 1)
+            i := j + 1
+            if (depth = 1 && key = name && RegExMatch(json, "\G\s*:\s*\{([^{}]*)\}", &m, i))
+                return m[1]
+            continue
+        }
+        if (ch = "{" || ch = "[")
+            depth += 1
+        else if (ch = "}" || ch = "]")
+            depth -= 1
+        i += 1
+    }
+    return ""
+}
+
+; --- Hotkey conditions -----------------------------------------------------------
+
+; SearchHost.exe is Windows 11's search, SearchApp.exe is Windows 10's
+IsStartActive() {
+    return WinActive("ahk_exe StartMenuExperienceHost.exe")
+        || WinActive("ahk_exe SearchHost.exe")
+        || WinActive("ahk_exe SearchApp.exe")
+}
+
+; Typing keys start a handoff while Start/Search has the focus and Command
+; Palette is running, and are queued while a handoff is under way.
+TypingKeysActive(*) {
+    return HandoffActive || (CmdPalRunning && IsStartActive())
+}
+
+; Editing keys (Backspace, Enter, arrows, ...) are only caught during a handoff
+HandoffKeysActive(*) {
+    return HandoffActive
+}
+
+CmdPalAvailable(*) {
+    return CmdPalRunning
+}
+
+; --- Handoff ---------------------------------------------------------------------
+
 SummonCmdPal(*) {
     SendInput CmdPalHotkey
 }
 
-; Resolve a hotkey name (e.g. "a", "+a", "Space", "Numpad5") to the character
-; it would normally type (US layout for shifted symbols).
-ResolveKeyToChar(key) {
-    if (key == "Space" || key == "+Space")
-        return " "
+; Turn a hotkey name into the keystroke that replays it:
+; "+^!vk41" -> "+^!{vk41}", "^Backspace" -> "^{Backspace}"
+KeystrokeFor(hotkeyName) {
+    if !RegExMatch(hotkeyName, "^([#!^+<>]*)(.+)$", &m)
+        return ""
+    return m[1] "{" m[2] "}"
+}
 
-    ; Numpad keys
-    if (SubStr(key, 1, 6) == "Numpad") {
-        suffix := SubStr(key, 7)
-        if (suffix ~= "^\d$")
-            return suffix
-        static numpadMap := Map("Dot", ".", "Div", "/", "Mult", "*", "Add", "+", "Sub", "-")
-        return numpadMap.Has(suffix) ? numpadMap[suffix] : ""
+OnKey(thisHotkey) {
+    global HandoffActive, PendingKeys
+    Critical "On"
+    keys := KeystrokeFor(thisHotkey)
+    if HandoffActive {
+        PendingKeys.Push(keys)      ; typed during the switch: replay in order
+        return
     }
+    if !IsStartActive() {
+        SendInput keys              ; arrived just after a handoff ended
+        return
+    }
+    HandoffActive := true
+    PendingKeys := [keys]
+    Critical "Off"
+    Handoff()
+}
 
-    ; Shifted keys
-    if (StrLen(key) == 2 && SubStr(key, 1, 1) == "+") {
-        base := SubStr(key, 2)
-        if (base ~= "^[a-zA-Z]$") {
-            ; CapsLock inverts Shift for letters
-            return GetKeyState("CapsLock", "T") ? StrLower(base) : StrUpper(base)
+; Close Start, open Command Palette, and replay the queued keys into it.
+Handoff() {
+    global HandoffActive
+    try {
+        ; 1. Close Start / Windows Search
+        SendInput "{Escape}"
+        Sleep 50
+
+        ; 2. Open Command Palette and wait for its search box
+        SummonCmdPal()
+        if !WaitForCmdPalReady() {
+            ; Command Palette did not open (for example, its hotkey changed in
+            ; the last two seconds). Give the keys to Windows Search instead.
+            TrayTip "Command Palette did not open, so your search went to Windows Search.", "PowerToys Start Search", "Iconi"
+            SendInput "{LWin}"
+            WaitForStart(2)
+            Sleep 150
         }
 
-        static shiftMap := Map(
-            "1", "!", "2", "@", "3", "#", "4", "$", "5", "%",
-            "6", "^", "7", "&", "8", "*", "9", "(", "0", ")",
-            "-", "_", "=", "+", "[", "{", "]", "}", "\", "|",
-            ";", ":", "'", '"', ",", "<", ".", ">", "/", "?",
-            "``", "~"
-        )
-        return shiftMap.Has(base) ? shiftMap[base] : base
+        ; 3. Replay everything typed so far (more keys can arrive meanwhile)
+        ReplayPendingKeys()
+    } finally {
+        ; Hand over: from here on keys go straight to Command Palette. Critical,
+        ; so no key can slip in between the last replay and clearing the flag.
+        Critical "On"
+        ReplayPendingKeys()
+        HandoffActive := false
+        Critical "Off"
     }
+}
 
-    ; Unshifted letters
-    if (key ~= "^[a-zA-Z]$")
-        return GetKeyState("CapsLock", "T") ? StrUpper(key) : StrLower(key)
-
-    return key
+ReplayPendingKeys() {
+    while PendingKeys.Length
+        SendInput PendingKeys.RemoveAt(1)
 }
 
 ; Wait for the Command Palette window to become active. Returns true if it did.
 WaitForCmdPalReady() {
-    ; CmdPal can take a while on its first (cold) launch.
-    if !WinWaitActive(CmdPalWindow, , 2)
+    ; Command Palette can take a moment when it was idle for a long time
+    if !WinWaitActive(CmdPalWindow, , 3)
         return false
-
-    ; Give the WinUI3 XAML tree time to render and auto-focus the search box.
+    ; Give the WinUI3 XAML tree time to render and focus the search box
     Sleep 150
     return true
 }
 
-; Close Start, open Command Palette, and send the query.
-;   text  - text to type into Command Palette
-;   paste - if true, paste the clipboard instead of typing text
-Handoff(text, paste := false) {
-    global HandoffActive
-    if HandoffActive
-        return
-    HandoffActive := true
-
-    try {
-        ; 1. Buffer keystrokes typed during the transition. MinSendLevel 1
-        ;    ignores this script's own Escape / CmdPal hotkey sends while
-        ;    still capturing everything the user physically types.
-        ih := InputHook("T5")
-        ih.MinSendLevel := 1
-        ih.VisibleNonText := false
-        ih.KeyOpt("{Enter}{NumpadEnter}{Escape}", "E")  ; replayed afterwards
-        ih.Start()
-
-        ; 2. Dismiss Start Menu / Windows Search
-        SendInput "{Escape}"
+WaitForStart(seconds) {
+    deadline := A_TickCount + seconds * 1000
+    while (A_TickCount < deadline) {
+        if IsStartActive()
+            return true
         Sleep 50
-
-        ; 3. Summon Command Palette
-        SummonCmdPal()
-        ready := WaitForCmdPalReady()
-
-        ; 4. Collect anything typed in the meantime
-        ih.Stop()
-        if !paste
-            text .= ih.Input
-        endKey := (ih.EndReason == "EndKey") ? ih.EndKey : ""
-
-        if !ready {
-            ; Command Palette didn't open (PowerToys not running, CmdPal
-            ; disabled, or hotkey mismatch). Fall back to Windows Search so
-            ; the user's keystrokes are not lost.
-            TrayTip "Command Palette did not open. Is PowerToys running with Command Palette enabled?", "PowerToys Start Search", "Iconx"
-            SendInput "{LWin}"
-            WinWaitActive("ahk_exe SearchHost.exe", , 1)
-            Sleep 100
-        }
-
-        ; 5. Send the query
-        if paste
-            SendInput "^v"
-        else if (text != "")
-            SendText text
-
-        if (endKey != "")
-            SendInput "{" endKey "}"
-    } finally {
-        HandoffActive := false
     }
+    return false
 }
 
-HandoffTyped(thisHotkey) {
-    Handoff(ResolveKeyToChar(thisHotkey))
+; Virtual-key codes of keys that type a character on some keyboard layout:
+; Space, 0-9, A-Z, and the punctuation (OEM) keys, including the extra key of
+; ISO keyboards and the Brazilian ABNT keys.
+TypingKeyCodes() {
+    codes := [0x20]
+    Loop 10
+        codes.Push(0x2F + A_Index)
+    Loop 26
+        codes.Push(0x40 + A_Index)
+    for vk in [0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xC0, 0xC1, 0xC2, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF, 0xE2]
+        codes.Push(vk)
+    return codes
 }
 
-HandoffPaste(*) {
-    Handoff("", true)
+; Numpad 0-9, *, +, -, ., /
+NumpadKeyCodes() {
+    return [0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6D, 0x6E, 0x6F]
 }
 
 ; ==============================================================================
-; Hotkey Initialization (Auto-Execute Section)
+; Auto-Execute Section
 ; ==============================================================================
 
-; Global shortcuts for Windows Search
+UpdateCmdPalState()
+SetTimer UpdateCmdPalState, 2000
+
+; Win + S and Win + Q open Command Palette (when it is running)
+HotIf CmdPalAvailable
 Hotkey "#s", SummonCmdPal
 Hotkey "#q", SummonCmdPal
 
-; Conditional hotkeys for Start Menu / Search typing
-HotIf IsStartOrSearchActive
+; Typing keys: plain, Shift, AltGr and Shift+AltGr. AltGr is caught as Ctrl+Alt
+; (either side), which is what AltGr sends and what Windows treats as AltGr.
+HotIf TypingKeysActive
+for vk in TypingKeyCodes() {
+    for mods in ["", "+", "^!", "+^!"]
+        try Hotkey mods Format("vk{:02X}", vk), OnKey
+}
+for vk in NumpadKeyCodes()
+    try Hotkey Format("vk{:02X}", vk), OnKey
+Hotkey "^vk56", OnKey   ; Ctrl+V pastes into Command Palette
 
-; Ctrl+V pastes the clipboard into Command Palette
-Hotkey "^v", HandoffPaste
-
-; Keys that start a typing handoff
-keys := [
-    "a","b","c","d","e","f","g","h","i","j","k","l","m",
-    "n","o","p","q","r","s","t","u","v","w","x","y","z",
-    "0","1","2","3","4","5","6","7","8","9",
-    "Space",
-    "-","=","[","]","\","`;","'",",",".","/","``",
-    "Numpad0","Numpad1","Numpad2","Numpad3","Numpad4",
-    "Numpad5","Numpad6","Numpad7","Numpad8","Numpad9",
-    "NumpadDot","NumpadDiv","NumpadMult","NumpadAdd","NumpadSub"
-]
-
-for k in keys {
-    ; try: some symbol keys don't exist on non-US keyboard layouts, and an
-    ; invalid key name would otherwise abort the whole script at startup.
-    try Hotkey k, HandoffTyped
-    if (StrLen(k) == 1)
-        try Hotkey "+" k, HandoffTyped
+; Editing keys pressed during the switch are replayed too
+HotIf HandoffKeysActive
+for key in ["Backspace", "Delete", "Enter", "NumpadEnter", "Escape", "Tab", "Left", "Right", "Up", "Down", "Home", "End"] {
+    for mods in ["", "+", "^", "^+"]
+        try Hotkey mods key, OnKey
 }
 
 HotIf

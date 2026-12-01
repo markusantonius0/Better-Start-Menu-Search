@@ -234,6 +234,31 @@ function Add-TestKeyboardLayouts {
     Info "input languages: $langs"
 }
 
+# Machines without winget (Windows 10 LTSC, Windows Server, some managed PCs):
+# install PowerToys and AutoHotkey from their official GitHub releases, the way
+# a user without winget would, so the rest of the scenario can run.
+function Install-PrerequisitesWithoutWinget {
+    Step 'No winget here: install PowerToys and AutoHotkey from their official installers'
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $headers = @{ 'User-Agent' = 'compat-test' }
+    if ($env:GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:GITHUB_TOKEN" }
+
+    $pt = (Invoke-RestMethod -Headers $headers 'https://api.github.com/repos/microsoft/PowerToys/releases/latest').assets |
+        Where-Object name -like "PowerToysUserSetup-*-$arch.exe" | Select-Object -First 1
+    $ahk = (Invoke-RestMethod -Headers $headers 'https://api.github.com/repos/AutoHotkey/AutoHotkey/releases?per_page=20') |
+        ForEach-Object { $_.assets } | Where-Object name -like 'AutoHotkey_2.*_setup.exe' | Select-Object -First 1
+
+    foreach ($a in @(@{ Asset = $pt; Args = '/quiet /norestart' }, @{ Asset = $ahk; Args = '/silent' })) {
+        $file = Join-Path $WorkDir $a.Asset.name
+        Info "downloading $($a.Asset.browser_download_url)"
+        Invoke-WebRequest $a.Asset.browser_download_url -OutFile $file
+        $p = Start-Process $file -ArgumentList $a.Args -PassThru
+        $null = $p.Handle
+        $p.WaitForExit()
+        Check ($p.ExitCode -eq 0) "$($a.Asset.name) installed (exit $($p.ExitCode))"
+    }
+}
+
 function Show-Environment {
     $os = Get-CimInstance Win32_OperatingSystem
     Info "OS: $($os.Caption) $($os.Version) ($env:PROCESSOR_ARCHITECTURE)"
@@ -248,6 +273,7 @@ try {
 
     switch ($Scenario) {
         'fresh' {
+            if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Install-PrerequisitesWithoutWinget }
             Step 'Silent install on a clean machine (WinGet switches)'
             Check ((Install-App $Installer 'install') -eq 0) 'installer exit code 0'
             Assert-Installed $AppDir
@@ -342,8 +368,12 @@ try {
             Info "hotkey after: $($hk | ConvertTo-Json -Compress)"
             Start-PowerToys $ptExe
 
+            Step 'The new hotkey works right away, without re-running setup'
+            Start-Sleep -Seconds 3
+            Invoke-Handoff 'us'
+
             Step 'Re-run setup with Setup.bat (the Start menu "Configure" route)'
-            Invoke-Bat (Join-Path $AppDir 'Setup.bat') 'setup-bat' | Out-Null
+            Check ((Invoke-Bat (Join-Path $AppDir 'Setup.bat') 'setup-bat') -eq 0) 'Setup.bat exit code 0'
             Copy-Item $SetupLog (Join-Path $Artifacts 'setup-rerun.log') -ErrorAction SilentlyContinue
             $ini = Get-Content (Join-Path $AppDir 'settings.ini') -Raw -ErrorAction SilentlyContinue
             Check ($ini -match 'Hotkey=\^\+\{Space\}') 'settings.ini has the new hotkey (^+{Space})'
@@ -364,13 +394,13 @@ try {
             foreach ($f in 'PowerToys_StartSearch.ahk', 'Setup.ps1', 'Setup.bat', 'Uninstall.ps1', 'Uninstall.bat') {
                 Copy-Item (Join-Path $RepoRoot $f) $dir
             }
-            Invoke-Bat (Join-Path $dir 'Setup.bat') 'setup-bat' | Out-Null
+            Check ((Invoke-Bat (Join-Path $dir 'Setup.bat') 'setup-bat') -eq 0) 'Setup.bat exit code 0'
             Copy-Item $SetupLog (Join-Path $Artifacts 'setup-manual.log') -ErrorAction SilentlyContinue
             Assert-Installed $dir
             Invoke-Handoff 'us'
 
             Step 'Uninstall.bat'
-            Invoke-Bat (Join-Path $dir 'Uninstall.bat') 'uninstall-bat' | Out-Null
+            Check ((Invoke-Bat (Join-Path $dir 'Uninstall.bat') 'uninstall-bat') -eq 0) 'Uninstall.bat exit code 0'
             Check (-not (Test-Path $StartupLnk)) 'startup shortcut removed'
             Check ((Get-Interceptor).Count -eq 0) 'interceptor stopped'
         }

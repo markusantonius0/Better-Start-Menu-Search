@@ -75,6 +75,8 @@ jobs:
 
       - name: Run scenario
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           $installer = (Get-ChildItem dist\*.exe | Select-Object -First 1).FullName
           ./tests/compat/Invoke-Scenario.ps1 -Scenario '${{ matrix.scenario }}' -Installer $installer
