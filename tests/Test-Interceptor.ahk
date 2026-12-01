@@ -95,10 +95,46 @@ AssertEq(ParseCmdPalHotkey('{"Hotkey": {"ctrl": true, "code": 0}}'), "", "hotkey
 AssertEq(ParseCmdPalHotkey('{"Theme": 1}'), "", "no Hotkey setting")
 AssertEq(ParseCmdPalHotkey('not json'), "", "unreadable settings")
 
-; --- KeystrokeFor --------------------------------------------------------------
-for c in [["vk41", "{vk41}"], ["+vk41", "+{vk41}"], ["^!vk51", "^!{vk51}"], ["+^!vk41", "+^!{vk41}"],
-          ["^vk56", "^{vk56}"], ["^+Backspace", "^+{Backspace}"], ["Enter", "{Enter}"]]
-    AssertEq(KeystrokeFor(c[1]), c[2], "KeystrokeFor(" c[1] ")")
+; --- Keys to text, on real keyboard layouts ---------------------------------------
+us := DllCall("LoadKeyboardLayout", "Str", "00000409", "UInt", 0, "Ptr")
+de := DllCall("LoadKeyboardLayout", "Str", "00000407", "UInt", 0, "Ptr")
+fr := DllCall("LoadKeyboardLayout", "Str", "0000040C", "UInt", 0, "Ptr")
+SetCapsLockState "Off"
+KT(vk, mods, hkl) => KeyText(vk, mods, &dead, hkl) (dead ? " (dead)" : "")
+for c in [
+    [0x41, "",   us, "a",        "US a"],
+    [0x41, "+",  us, "A",        "US Shift+a"],
+    [0x31, "+",  us, "!",        "US Shift+1"],
+    [0xBB, "+",  us, "+",        "US Shift+="],
+    [0x20, "",   us, " ",        "US Space"],
+    [0x65, "",   us, "5",        "US Numpad5"],
+    [0x51, "^!", us, "",         "US Ctrl+Alt+Q types nothing"],
+    [0x5A, "",   de, "z",        "German Z key"],
+    [0xC0, "",   de, Chr(0xF6),  "German o-umlaut key"],
+    [0xDB, "",   de, Chr(0xDF),  "German sharp-s key"],
+    [0x37, "+",  de, "/",        "German Shift+7"],
+    [0x51, "^!", de, "@",        "German AltGr+Q"],
+    [0x45, "^!", de, Chr(0x20AC), "German AltGr+E (euro)"],
+    [0xDC, "",   de, " (dead)",  "German ^ is a dead key"],
+    [0x32, "",   fr, Chr(0xE9),  "French 2 key (e-acute)"],
+    [0x31, "+",  fr, "1",        "French Shift+1"],
+    [0x35, "",   fr, "(",        "French 5 key"],
+    [0x41, "",   fr, "a",        "French A key"],
+    [0xDD, "",   fr, " (dead)",  "French ^ is a dead key"]
+]
+    AssertEq(KT(c[1], c[2], c[3]), c[4], "KeyText: " c[5])
+SetCapsLockState "On"
+AssertEq(KT(0x41, "", us), "A", "KeyText: CapsLock makes letters uppercase")
+AssertEq(KT(0x41, "+", us), "a", "KeyText: Shift with CapsLock gives lowercase")
+AssertEq(KT(0x31, "", us), "1", "KeyText: CapsLock leaves digits alone")
+SetCapsLockState "Off"
+
+AssertEq(ItemForHotkey("vk41", us), "ta", "item: letter is sent as text")
+AssertEq(ItemForHotkey("+vk37", de), "t/", "item: German Shift+7 is sent as /")
+AssertEq(ItemForHotkey("^!vk51", de), "t@", "item: German AltGr+Q is sent as @")
+AssertEq(ItemForHotkey("vkDC", de), "d{vkDC}", "item: dead key is replayed as a key")
+AssertEq(ItemForHotkey("^vk56", us), "k^{vk56}", "item: Ctrl+V is replayed as a key (paste)")
+AssertEq(ItemForHotkey("^!vk51", us), "k^!{vk51}", "item: key without text is replayed as a key")
 
 ; --- Hotkey registration ----------------------------------------------------------
 AssertEq(TypingKeyCodes().Length, 52, "52 typing keys (space, 0-9, A-Z, 15 punctuation keys)")
@@ -109,63 +145,51 @@ for vk in TypingKeyCodes()
 numpad := []
 for vk in NumpadKeyCodes()
     numpad.Push(Format("vk{:02X}", vk))
-editing := []
-for key in ["Backspace", "Delete", "Enter", "NumpadEnter", "Escape", "Tab", "Left", "Right", "Up", "Down", "Home", "End"]
-    for mods in ["", "+", "^", "^+"]
-        editing.Push(mods key)
 
-HotIf TypingKeysActive
-AssertEq(MissingHotkeys(typing), "", "typing keys registered: plain, Shift, AltGr, Shift+AltGr (" typing.Length ")")
-AssertEq(MissingHotkeys(numpad), "", "numpad keys registered (" numpad.Length ")")
-AssertEq(MissingHotkeys(["^vk56"]), "", "Ctrl+V registered")
-HotIf HandoffKeysActive
-AssertEq(MissingHotkeys(editing), "", "editing keys registered for the switch (" editing.Length ")")
-HotIf CmdPalAvailable
+HotIfWinActive "ahk_group StartMenu"
+AssertEq(MissingHotkeys(typing), "", "typing keys registered for Start: plain, Shift, AltGr, Shift+AltGr (" typing.Length ")")
+AssertEq(MissingHotkeys(numpad), "", "numpad keys registered for Start (" numpad.Length ")")
+AssertEq(MissingHotkeys(["^vk56"]), "", "Ctrl+V registered for Start")
+HotIfWinActive
 AssertEq(MissingHotkeys(["#s", "#q"]), "", "Win+S and Win+Q registered")
-HotIf
 
-; --- Conditions -------------------------------------------------------------------
-AssertEq(!!TypingKeysActive(), false, "typing keys pass through when Command Palette is not running")
-AssertEq(!!CmdPalAvailable(), false, "Win+S/Win+Q pass through when Command Palette is not running")
+; --- Hotkeys on only while Command Palette runs -----------------------------------
+AssertEq(A_IsSuspended, 1, "hotkeys off: Command Palette is not running")
 CmdPalRunning := true
-AssertEq(!!TypingKeysActive(), false, "typing keys pass through when Start is not focused")
-AssertEq(!!CmdPalAvailable(), true, "Win+S/Win+Q open Command Palette when it is running")
-HandoffActive := true
-AssertEq(!!TypingKeysActive(), true, "typing keys are caught during a handoff")
-AssertEq(!!HandoffKeysActive(), true, "editing keys are caught during a handoff")
-HandoffActive := false
-AssertEq(!!HandoffKeysActive(), false, "editing keys pass through outside a handoff")
-CmdPalRunning := false
-
-; --- Queueing ---------------------------------------------------------------------
-HandoffActive := true
-PendingKeys := ["{vk41}"]
-OnKey("+vk42")
-OnKey("^!vk51")
-OnKey("Backspace")
-AssertEq(Join(PendingKeys), "{vk41}|+{vk42}|^!{vk51}|{Backspace}", "keys typed during a handoff are queued in order")
-AssertEq(HandoffActive, true, "no second handoff starts while one is running")
-HandoffActive := false
-PendingKeys := []
-Critical "Off"  ; OnKey (normally its own hotkey thread) left this thread Critical
-
-; --- Tray Suspend / Resume (previously crashed: Menu has no .Tip) -------------
+ApplySuspend()
+AssertEq(A_IsSuspended, 0, "hotkeys on when Command Palette is running")
 AssertNoThrow(ToggleSuspend, "Suspend via tray menu")
-AssertEq(A_IsSuspended, 1, "script is suspended")
+AssertEq(A_IsSuspended, 1, "hotkeys off when suspended from the tray")
 AssertEq(A_IconTip, "PowerToys Command Palette - Start Search (Suspended)", "tray tip shows suspended")
 AssertNoThrow(ToggleSuspend, "Resume via tray menu")
-AssertEq(A_IsSuspended, 0, "script is resumed")
+AssertEq(A_IsSuspended, 0, "hotkeys back on after resume")
+AssertEq(A_IconTip, "PowerToys Command Palette - Start Search", "tray tip shows active")
+CmdPalRunning := false
+ApplySuspend()
+AssertEq(A_IsSuspended, 1, "hotkeys off again when Command Palette stops")
+
+; --- Keys caught during a handoff keep their order --------------------------------
+HandoffActive := true
+PendingItems := ["tc"]
+OnKey("+vk42")
+OnKey("^vk56")
+AssertEq(Join(PendingItems), "tc|tB|k^{vk56}", "keys caught during a handoff are queued in order")
+AssertEq(HandoffActive, true, "no second handoff starts while one is running")
+HandoffActive := false
+PendingItems := []
+Critical "Off"  ; OnKey (normally its own hotkey thread) left this thread Critical
 
 ; --- Full handoff when Command Palette does not open -------------------------------
 ; Command Palette isn't installed in CI, so this runs the fallback path end to
-; end: wait for Command Palette, reopen Windows Search, replay the queued keys.
-HandoffActive := true
-PendingKeys := ["+{vk43}", "{vk41}"]
+; end: wait for Command Palette, reopen Windows Search, send the text.
+BeginHandoff("tC")
+PendingItems.Push("ta")
 start := A_TickCount
 AssertNoThrow(Handoff, "handoff runs without errors when Command Palette does not open")
 elapsed := A_TickCount - start
 AssertEq(HandoffActive, false, "handoff flag cleared afterwards")
-AssertEq(PendingKeys.Length, 0, "queued keys were replayed")
+AssertEq(PendingItems.Length, 0, "caught keys were sent")
+AssertEq(Capture.InProgress, 0, "keyboard capture stopped")
 AssertEq(elapsed >= 2900 && elapsed < 8000, true, "waited ~3s for Command Palette (took " elapsed "ms)")
 try Send "{Escape}"  ; close Windows Search opened by the fallback
 

@@ -155,7 +155,14 @@ function Install-App([string]$Exe, [string]$Label) {
     # Wait for the installer process only (as WinGet does), not the apps it starts
     $p = Start-Process $Exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=`"$log`"" -PassThru
     $null = $p.Handle
-    $p.WaitForExit()
+    if (-not $p.WaitForExit(15 * 60 * 1000)) {
+        Fail "installer ($Label) still running after 15 minutes"
+        Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'powershell|winget|AutoHotkey|Setup|PowerToys|unins' } |
+            ForEach-Object { Info "running: $($_.Name) $($_.CommandLine)" }
+        if (Test-Path $SetupLog) { Get-Content $SetupLog -Tail 30 | ForEach-Object { Info "setup log: $_" } }
+        $p.Kill()
+        return -1
+    }
     Info "installer ($Label) exit code $($p.ExitCode) after $([int]((Get-Date) - $start).TotalSeconds)s"
     if (Test-Path $SetupLog) { Copy-Item $SetupLog (Join-Path $Artifacts "setup-$Label.log") }
     return $p.ExitCode
@@ -420,6 +427,11 @@ try {
                 Invoke-WebRequest "https://github.com/markusantonius0/Better-Start-Menu-Search/releases/download/v$v/BetterStartMenuSearch-Setup-$v.exe" -OutFile $f
                 $released[$v] = $f
             }
+
+            # v1.0.0 runs "winget list" without accepting the source agreements, which
+            # waits forever at a hidden prompt on a machine where winget was never used.
+            # Model a machine where winget has been used before.
+            & winget list --accept-source-agreements --disable-interactivity | Out-Null
 
             Step 'Install released v1.0.0'
             $rc = Install-App $released['1.0.0'] 'v1.0.0'

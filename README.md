@@ -91,14 +91,14 @@ A lightweight [AutoHotkey v2](https://www.autohotkey.com/) script runs in the ba
 
 ```
 User presses Win          → Start Menu opens normally
-User types a key          → AHK catches the keystroke (by key, not by character)
+User types a key          → AHK catches it and turns it into text with your keyboard layout
                           → Sends Escape to dismiss Start Menu
                           → Sends your CmdPal hotkey (read from Command Palette's settings)
-                          → Queues every key typed during the switch, in order
-                          → Replays the queued keys into CmdPal's search box
+                          → Collects everything typed during the switch, in order
+                          → Types it all into CmdPal's search box
 ```
 
-Because the keys themselves are replayed, Windows turns them into characters with your own keyboard layout, so AltGr symbols, accents and dead keys come out as you typed them, and fast typing is never lost or reordered.
+Keys are caught by their key code and converted with your own keyboard layout, so AltGr symbols, accents and CapsLock come out as you typed them. Catching and collecting keys happens inside the keyboard hook itself, so fast typing is never lost or reordered, even while Command Palette is still opening.
 
 The script only activates while Start or Windows Search has focus (`StartMenuExperienceHost.exe`, `SearchHost.exe`, or `SearchApp.exe` on Windows 10) **and** Command Palette is running. If PowerToys is closed, Start and Windows Search work exactly as normal. All other applications and keyboard shortcuts (`Win+E`, `Win+L`, `Alt+Tab`, etc.) are unaffected.
 
@@ -150,7 +150,7 @@ No. The hotkeys are context-sensitive — they only activate when the Start Menu
 Nothing to do. The script reads the hotkey from Command Palette's own settings and picks up changes within a couple of seconds.
 
 **Q: Does it work with non-US keyboards?**
-Yes. Keys are replayed rather than translated, so German, French, and other layouts (including AltGr characters like `@` or `€`) type exactly what you pressed.
+Yes. Keys are converted with your own keyboard layout, so German, French, and other layouts (including AltGr characters like `@` or `€`) type exactly what you pressed.
 
 **Q: I typed in Start but Windows Search kept the text.**
 Command Palette isn't running (PowerToys is closed or Command Palette is turned off), so the script stays out of the way. Start PowerToys and make sure Command Palette is enabled in PowerToys Settings. If Command Palette is running but doesn't open, the script shows a notification and gives your text to Windows Search, so nothing is lost.
