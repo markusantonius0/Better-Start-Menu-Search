@@ -253,9 +253,12 @@ SummonCmdPal(*) {
 }
 
 ; The first character typed in Start starts the handoff
+; (Callbacks for later characters can arrive after the handoff has finished;
+; the capture has stopped by then, so they are ignored. Its text was read
+; directly.)
 CaptureOnChar(ih, chars) {
     Critical "On"
-    if (!HandoffActive && ih = Capture)
+    if (!HandoffActive && ih = Capture && ih.InProgress)
         BeginHandoff("char " chars)
 }
 
