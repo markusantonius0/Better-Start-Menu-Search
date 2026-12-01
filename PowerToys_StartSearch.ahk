@@ -55,7 +55,7 @@ global UserSuspended := false
 ; Typing capture
 global Capture := ""         ; InputHook: waits in Start, then collects during a handoff
 global HandoffActive := false
-global PendingItems := []    ; typing not sent yet, in order: "t<text>" or "k<keys>"
+global PendingItems := []    ; typing not sent yet, in order: "t<text>", "k<keys>", "e<Enter/Escape>"
 global LastActivity := 0     ; A_TickCount of the last key typed during a handoff
 
 ; Optional diagnostics: set the environment variable CMDPAL_STARTSEARCH_DEBUG=1
@@ -255,16 +255,23 @@ CaptureOnChar(ih, chars) {
     QueueText(chars)
 }
 
+; Editing and navigation keys pressed during a handoff, queued in order with
+; the characters. Enter and Escape finish the handoff once they're sent.
 CaptureOnKeyDown(ih, vk, sc) {
     Critical "On"
-    if (HandoffActive && vk = 8)
+    if !HandoffActive
+        return
+    if (vk = 8) {
         QueueBackspace()
+        return
+    }
+    mods := (GetKeyState("Ctrl") ? "^" : "") (GetKeyState("Alt") ? "!" : "") (GetKeyState("Shift") ? "+" : "")
+    QueueItem(((vk = 0x0D || vk = 0x1B) ? "e" : "k") mods "{vk" Format("{:02X}", vk) "}")
+    Debug("capture: key vk" Format("{:02X}", vk) " queued")
 }
 
 CaptureOnEnd(ih) {
-    Critical "On"
-    if (HandoffActive && ih.EndReason = "EndKey")
-        QueueItem("k" ih.EndMods "{" ih.EndKey "}")
+    Debug("capture: ended (" ih.EndReason ", handoff=" HandoffActive ")")
 }
 
 ; Ctrl+V in Start pastes into Command Palette
@@ -285,11 +292,11 @@ BeginHandoff(reason) {
     HandoffActive := true
     PendingItems := []
     LastActivity := A_TickCount
-    ; From now on other keys are held back too: Backspace is queued in order,
-    ; and these end the capture and are sent after the text typed before them
+    ; From now on other keys are held back too, and editing and navigation keys
+    ; are queued in order with the characters (no end keys: the capture only
+    ; ends when the handoff stops it)
     Capture.VisibleNonText := false
-    Capture.KeyOpt("{Backspace}", "N")
-    Capture.KeyOpt("{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "E")
+    Capture.KeyOpt("{Backspace}{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "N")
     Debug("handoff starts on " reason " (active=" ActiveProcessName() ")")
     SetTimer Handoff, -1
 }
@@ -352,7 +359,8 @@ Handoff() {
         ;    typing pauses (or an end key such as Enter is pressed)
         started := A_TickCount
         Loop {
-            SendQueued()
+            if SendQueued()     ; Enter or Escape was sent
+                break
             if !Capture.InProgress
                 break
             if (A_TickCount - LastActivity >= 300 || A_TickCount - started >= 10000)
@@ -372,16 +380,20 @@ Handoff() {
     }
 }
 
-; Send the queued items in order
+; Send the queued items in order. Returns true if an Enter/Escape was sent.
 SendQueued() {
     while PendingItems.Length {
         item := PendingItems.RemoveAt(1)
-        if (SubStr(item, 1, 1) = "t")
+        kind := SubStr(item, 1, 1)
+        if (kind = "t")
             Send "{Blind}{Text}" SubStr(item, 2)
         else
             Send SubStr(item, 2)
         Debug("send: " item " (active=" ActiveProcessName() ")")
+        if (kind = "e")
+            return true
     }
+    return false
 }
 
 ModifiersOtherThanShiftDown() {

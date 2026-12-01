@@ -135,8 +135,10 @@ QueueBackspace()
 AssertEq(Join(PendingItems), "k{Blind}{Backspace}", "Backspace with nothing unsent is sent as a key")
 PendingItems := ["k^{vk56}"]
 QueueText("x")
-QueueItem("k{Enter}")
-AssertEq(Join(PendingItems), "k^{vk56}|tx|k{Enter}", "paste, text and end key stay in order")
+QueueItem("k{vk25}")
+QueueText("y")
+QueueItem("e{vk0D}")
+AssertEq(Join(PendingItems), "k^{vk56}|tx|k{vk25}|ty|e{vk0D}", "paste, text, arrow and Enter stay in order")
 PendingItems := []
 
 ; --- Full handoff when Command Palette does not open -------------------------------
