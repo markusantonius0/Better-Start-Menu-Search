@@ -130,6 +130,7 @@ jobs:
               Where-Object { $_.CommandLine -like "*PowerToys_StartSearch.ahk*" }
           Check ($null -ne $ahkProc) "interceptor is running"
 
+          for ($i = 0; $i -lt 60 -and -not (Get-Process PowerToys -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
           $pt = Get-Process PowerToys -ErrorAction SilentlyContinue
           Check ($null -ne $pt) "PowerToys is running"
 

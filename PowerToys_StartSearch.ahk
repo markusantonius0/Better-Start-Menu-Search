@@ -305,19 +305,28 @@ Handoff() {
     global HandoffActive, LastActivity
     try {
         ; 1. Close Start / Windows Search; Command Palette can't take the focus
-        ;    while Start has it. Wait (up to a second) for Ctrl/Alt to be let go
-        ;    first, e.g. after an AltGr character: Escape with Ctrl held would
-        ;    be Ctrl+Esc, which opens Start. A held Shift is left alone so the
-        ;    user's next key keeps it.
+        ;    while Start has it. Wait (up to a second) for modifier keys to be
+        ;    let go first: Escape with Ctrl held would be Ctrl+Esc (which opens
+        ;    Start), and keys sent while Shift is held can disturb the capture.
+        ;    The capture keeps holding everything typed meanwhile.
         deadline := A_TickCount + 1000
-        while (ModifiersOtherThanShiftDown() && A_TickCount < deadline)
+        while (AnyModifierDown() && A_TickCount < deadline)
             Sleep 10
         Send ModifiersOtherThanShiftDown() ? "{Escape}" : "{Blind}{Escape}"
         Sleep 50
 
-        ; 2. Open Command Palette and wait for its search box
+        ; 2. Open Command Palette and wait for its search box. Its hotkey
+        ;    toggles it, so if it was already open in the background the first
+        ;    press hides it: press again if it didn't come to the front.
         SummonCmdPal()
-        ready := WaitForCmdPalReady(3)
+        ready := WaitForCmdPalReady(1)
+        if (!ready && WinExist(CmdPalWindow)) {
+            Debug("handoff: Command Palette not in front; pressing its hotkey again")
+            SummonCmdPal()
+            ready := WaitForCmdPalReady(2)
+        } else if !ready {
+            ready := WaitForCmdPalReady(2)
+        }
         Debug("handoff: sent " CmdPalHotkey ", Command Palette " (ready ? "ready" : "did not open") " (active=" ActiveProcessName() ")")
         if !ready {
             ; Command Palette did not open (for example, its hotkey changed in
@@ -391,6 +400,10 @@ TextChange(old, new) {
     return {erase: StrLen(old) - same, add: SubStr(new, same + 1)}
 }
 
+AnyModifierDown() {
+    return GetKeyState("Shift") || ModifiersOtherThanShiftDown()
+}
+
 ModifiersOtherThanShiftDown() {
     return GetKeyState("Ctrl") || GetKeyState("Alt") || GetKeyState("LWin") || GetKeyState("RWin")
 }
@@ -400,7 +413,8 @@ WaitForCmdPalReady(seconds) {
     if !WinWaitActive(CmdPalWindow, , seconds)
         return false
     ; Give the WinUI3 XAML tree time to render and focus the search box
-    Sleep 150
+    ; (slower machines, e.g. ARM64 running x64 AutoHotkey, need the margin)
+    Sleep 250
     return true
 }
 
