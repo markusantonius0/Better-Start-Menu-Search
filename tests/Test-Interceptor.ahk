@@ -106,12 +106,12 @@ AssertEq(ForegroundHook != 0, true, "foreground-change event hook installed")
 ; --- On only while Command Palette runs --------------------------------------------
 AssertEq(A_IsSuspended, 1, "hotkeys off: Command Palette is not running")
 WatchStart()
-AssertEq(Capture = "" || !Capture.InProgress, true, "no capture while Command Palette is not running")
+AssertEq(Waiting = "" || !Waiting.InProgress, true, "no capture while Command Palette is not running")
 CmdPalRunning := true
 ApplySuspend()
 AssertEq(A_IsSuspended, 0, "hotkeys on when Command Palette is running")
 WatchStart()
-AssertEq(Capture = "" || !Capture.InProgress, true, "no capture while Start is not in front")
+AssertEq(Waiting = "" || !Waiting.InProgress, true, "no capture while Start is not in front")
 AssertNoThrow(ToggleSuspend, "Suspend via tray menu")
 AssertEq(A_IsSuspended, 1, "hotkeys off when suspended from the tray")
 AssertEq(A_IconTip, "PowerToys Command Palette - Start Search (Suspended)", "tray tip shows suspended")
@@ -122,42 +122,32 @@ CmdPalRunning := false
 ApplySuspend()
 AssertEq(A_IsSuspended, 1, "hotkeys off again when Command Palette stops")
 
-; --- Typing queued during a handoff (InputHook callbacks, in order) --------------
-PendingItems := ["tab"]
-QueueText("c")
-AssertEq(Join(PendingItems), "tabc", "text typed after text joins it")
-QueueBackspace()
-AssertEq(Join(PendingItems), "tab", "Backspace erases the last unsent character")
-PendingItems := ["tx"]
-QueueBackspace()
-AssertEq(PendingItems.Length, 0, "Backspace can erase the first character")
-QueueBackspace()
-AssertEq(Join(PendingItems), "k{Blind}{Backspace}", "Backspace with nothing unsent is sent as a key")
-PendingItems := ["k^{vk56}"]
-QueueText("x")
-QueueItem("k{vk25}")
-QueueText("y")
-QueueItem("e{vk0D}")
-AssertEq(Join(PendingItems), "k^{vk56}|tx|k{vk25}|ty|e{vk0D}", "paste, text, arrow and Enter stay in order")
-PendingItems := []
+; --- Sending typed text as it changes ---------------------------------------------
+TC(old, new) {
+    c := TextChange(old, new)
+    return c.erase "|" c.add
+}
+AssertEq(TC("", "c"), "0|c", "first character is typed")
+AssertEq(TC("c", "calc"), "0|alc", "only the new characters are typed")
+AssertEq(TC("calx", "cal"), "1|", "Backspace after sending erases one character")
+AssertEq(TC("calx", "calc"), "1|c", "erase then type when a sent character was replaced")
+AssertEq(TC("abc", "abc"), "0|", "nothing to do when nothing changed")
+AssertEq(TC("Gr" Chr(0xF6), "Gr" Chr(0xF6) Chr(0xDF) "e"), "0|" Chr(0xDF) "e", "non-ASCII text")
 
 ; --- Full handoff when Command Palette does not open -------------------------------
 ; Command Palette isn't installed in CI, so this runs the fallback path end to
 ; end: wait for Command Palette, reopen Windows Search, send the text.
-StartCapture()
-AssertEq(Capture.InProgress, 1, "waiting capture starts")
-waiting := Capture
+StartWaiting()
+AssertEq(Waiting.InProgress, 1, "waiting capture starts")
 BeginHandoff("test")
-AssertEq(waiting.InProgress, 0, "waiting capture replaced at handoff start")
+AssertEq(Waiting.InProgress, 0, "waiting capture stops at handoff start")
 AssertEq(Capture.InProgress, 1, "handoff capture running")
 AssertEq(Capture.VisibleNonText, 0, "handoff capture holds back all keys")
-QueueText("Ca")
 start := A_TickCount
 AssertNoThrow(Handoff, "handoff runs without errors when Command Palette does not open")
 elapsed := A_TickCount - start
 AssertEq(HandoffActive, false, "handoff flag cleared afterwards")
-AssertEq(PendingItems.Length, 0, "queued typing was sent")
-AssertEq(Capture.InProgress, 0, "capture stopped")
+AssertEq(Capture.InProgress, 0, "handoff capture stopped")
 AssertEq(elapsed >= 2900 && elapsed < 8000, true, "waited ~3s for Command Palette (took " elapsed "ms)")
 try Send "{Escape}"  ; close Windows Search opened by the fallback
 

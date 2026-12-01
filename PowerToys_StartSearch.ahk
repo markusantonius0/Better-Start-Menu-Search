@@ -53,10 +53,12 @@ global CmdPalRunning := false
 global UserSuspended := false
 
 ; Typing capture
-global Capture := ""         ; InputHook: waits in Start, then collects during a handoff
+global Waiting := ""         ; InputHook waiting in Start for the first character
+global Capture := ""         ; InputHook collecting the rest during a handoff
 global HandoffActive := false
-global PendingItems := []    ; typing not sent yet, in order: "t<text>", "k<keys>", "e<Enter/Escape>"
-global LastActivity := 0     ; A_TickCount of the last key typed during a handoff
+global PrefixKeys := ""      ; keys to send before the text (Ctrl+V)
+global SentText := ""        ; typed text already sent to Command Palette
+global LastActivity := 0     ; A_TickCount of the last change in the typed text
 
 ; Optional diagnostics: set the environment variable CMDPAL_STARTSEARCH_DEBUG=1
 ; to log key events to %TEMP%\CmdPalStartSearch-debug.log
@@ -204,42 +206,53 @@ JsonTopLevelObject(json, name) {
 ; --- Watching Start ----------------------------------------------------------------
 
 ; Called when the foreground window changes (and every 250 ms as a safety net):
-; capture typing while Start / Windows Search is in front, stop otherwise.
+; wait for typing while Start / Windows Search is in front, stop otherwise.
 WatchStart(*) {
     Critical "On"
     if HandoffActive
         return
-    watching := Capture != "" && Capture.InProgress
+    watching := Waiting != "" && Waiting.InProgress
     if (IsEnabled() && WinActive("ahk_group StartMenu")) {
         if !watching
-            StartCapture()
+            StartWaiting()
     } else if watching {
-        Capture.Stop()
+        Waiting.Stop()
         Debug("watch: stopped (active=" ActiveProcessName() ")")
     }
 }
 
-; Start an InputHook. While waiting in Start (forHandoff false) it only keeps
-; typed characters away from Start; other keys still work there. During a
-; handoff (forHandoff true) it holds back every key and queues editing and
-; navigation keys too. A capture's settings are never changed while it runs.
-StartCapture(forHandoff := false) {
+; The InputHook that waits in Start: it keeps typed characters away from Start
+; (other keys still work there), and the first one starts the handoff.
+StartWaiting() {
+    global Waiting
+    ih := NewInputHook()
+    ih.VisibleNonText := true
+    ih.OnChar := WaitingOnChar
+    ih.Start()
+    Waiting := ih
+    Debug("capture: waiting in " ActiveProcessName())
+}
+
+; The InputHook that collects everything typed during a handoff. Its text is
+; read directly (no callbacks), so nothing depends on when callbacks run.
+; Backspace edits its text; the end keys stop it and are sent after the text.
+StartCapture() {
     global Capture
+    ih := NewInputHook()
+    ih.VisibleNonText := false
+    ih.BackspaceIsUndo := true
+    ih.KeyOpt("{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "E")
+    ih.Start()
+    Capture := ih
+}
+
+NewInputHook() {
     ih := InputHook("")
     ih.MinSendLevel := 1               ; ignore this script's own Send
     ih.VisibleText := false            ; typed characters don't reach Start
-    ih.VisibleNonText := !forHandoff
-    ih.BackspaceIsUndo := false
     ; Modifier and lock keys always reach Windows, so their state stays right
     ih.KeyOpt("{LShift}{RShift}{LCtrl}{RCtrl}{LAlt}{RAlt}{LWin}{RWin}{CapsLock}{NumLock}", "V")
-    if forHandoff
-        ih.KeyOpt("{Backspace}{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "N")
-    ih.OnChar := CaptureOnChar
-    ih.OnKeyDown := CaptureOnKeyDown
-    ih.OnEnd := CaptureOnEnd
-    ih.Start()
-    Capture := ih
-    Debug("capture: started " (forHandoff ? "for the handoff" : "waiting in " ActiveProcessName()))
+    return ih
 }
 
 ; --- Handoff ---------------------------------------------------------------------
@@ -248,98 +261,48 @@ SummonCmdPal(*) {
     Send CmdPalHotkey
 }
 
-; InputHook callbacks arrive in the order the keys were typed
-CaptureOnChar(ih, chars) {
+WaitingOnChar(ih, chars) {
     Critical "On"
-    if !HandoffActive {
-        if (ih != Capture || !ih.InProgress) {
-            ; Collected just before a handoff ended: it belongs after that text
-            Send "{Blind}{Text}" chars
-            return
-        }
+    if (!HandoffActive && ih = Waiting)
         BeginHandoff("char " chars)
-    }
-    ; Characters the waiting capture collected before it was replaced still
-    ; arrive here, in order, ahead of what the handoff capture collects
-    QueueText(chars)
-}
-
-; Editing and navigation keys pressed during a handoff, queued in order with
-; the characters. Enter and Escape finish the handoff once they're sent.
-CaptureOnKeyDown(ih, vk, sc) {
-    Critical "On"
-    if !HandoffActive
-        return
-    if (vk = 8) {
-        QueueBackspace()
-        return
-    }
-    mods := (GetKeyState("Ctrl") ? "^" : "") (GetKeyState("Alt") ? "!" : "") (GetKeyState("Shift") ? "+" : "")
-    QueueItem(((vk = 0x0D || vk = 0x1B) ? "e" : "k") mods "{vk" Format("{:02X}", vk) "}")
-    Debug("capture: key vk" Format("{:02X}", vk) " queued")
-}
-
-CaptureOnEnd(ih) {
-    Debug("capture: ended (" ih.EndReason ", handoff=" HandoffActive ", collected=" ih.Input ")")
 }
 
 ; Ctrl+V in Start pastes into Command Palette
 OnPaste(*) {
+    global PrefixKeys
     Critical "On"
-    if !HandoffActive
+    if !HandoffActive {
         BeginHandoff("paste")
-    QueueItem("k^{vk56}")
+        PrefixKeys := "^{vk56}"
+    }
 }
 
-; Replace the waiting capture with one that collects all typing, and run the
-; handoff in its own thread.
+; Start collecting everything typed, and run the handoff in its own thread.
+; The waiting InputHook keeps the characters it already has (the first one
+; included); the new one collects the rest.
 BeginHandoff(reason) {
-    global HandoffActive, PendingItems, LastActivity
+    global HandoffActive, PrefixKeys, SentText, LastActivity, Waiting
     HandoffActive := true
-    PendingItems := []
+    PrefixKeys := ""
+    SentText := ""
     LastActivity := A_TickCount
-    waiting := Capture
-    StartCapture(true)
-    if (waiting != "" && waiting.InProgress)
-        waiting.Stop()
+    StartCapture()
+    if (Waiting = "")
+        Waiting := NewInputHook()      ; nothing waited (paste from a fresh Start)
+    else if Waiting.InProgress
+        Waiting.Stop()
     Debug("handoff starts on " reason " (active=" ActiveProcessName() ")")
     SetTimer Handoff, -1
 }
 
-QueueItem(item) {
-    global LastActivity
-    LastActivity := A_TickCount
-    PendingItems.Push(item)
-}
-
-QueueText(text) {
-    global PendingItems, LastActivity
-    LastActivity := A_TickCount
-    n := PendingItems.Length
-    if (n && SubStr(PendingItems[n], 1, 1) = "t")
-        PendingItems[n] .= text
-    else
-        PendingItems.Push("t" text)
-}
-
-QueueBackspace() {
-    global PendingItems, LastActivity
-    LastActivity := A_TickCount
-    n := PendingItems.Length
-    if (n && SubStr(PendingItems[n], 1, 1) = "t") {
-        ; Erase the last character of text that wasn't sent yet
-        if (StrLen(PendingItems[n]) > 2)
-            PendingItems[n] := SubStr(PendingItems[n], 1, -1)
-        else
-            PendingItems.Pop()
-        return
-    }
-    PendingItems.Push("k{Blind}{Backspace}")   ; the character was sent already
+; Everything typed since the handoff started, in order
+TypedText() {
+    return Waiting.Input Capture.Input
 }
 
 ; Close Start, open Command Palette, and send everything typed into it.
 Handoff() {
-    global HandoffActive
+    global HandoffActive, LastActivity
     try {
         ; 1. Close Start / Windows Search. If only Shift is held (someone typing a
         ;    capital or symbol right now), leave it alone so their next key keeps it.
@@ -362,10 +325,17 @@ Handoff() {
 
         ; 3. Send what was typed, and keep collecting and sending until the
         ;    typing pauses (or an end key such as Enter is pressed)
+        if (PrefixKeys != "")
+            Send PrefixKeys
         started := A_TickCount
+        seen := ""
         Loop {
-            if SendQueued()     ; Enter or Escape was sent
-                break
+            text := TypedText()
+            if (text != seen) {
+                seen := text
+                LastActivity := A_TickCount
+            }
+            SyncText(text)
             if !Capture.InProgress
                 break
             if (A_TickCount - LastActivity >= 300 || A_TickCount - started >= 10000)
@@ -373,11 +343,16 @@ Handoff() {
             Sleep 25
         }
     } finally {
+        ; Stop collecting and send the rest. Critical, so nothing typed now can
+        ; get ahead of the text still to be sent.
+        Critical "On"
         if Capture.InProgress
             Capture.Stop()
-        Sleep 20    ; let callbacks for the last keys queue them
-        Critical "On"
-        SendQueued()
+        SyncText(TypedText())
+        if (Capture.EndReason = "EndKey") {
+            Send Capture.EndMods "{" Capture.EndKey "}"
+            Debug("send: end key " Capture.EndMods "{" Capture.EndKey "}")
+        }
         HandoffActive := false
         Debug("handoff: done")
         Critical "Off"
@@ -385,20 +360,28 @@ Handoff() {
     }
 }
 
-; Send the queued items in order. Returns true if an Enter/Escape was sent.
-SendQueued() {
-    while PendingItems.Length {
-        item := PendingItems.RemoveAt(1)
-        kind := SubStr(item, 1, 1)
-        if (kind = "t")
-            Send "{Blind}{Text}" SubStr(item, 2)
-        else
-            Send SubStr(item, 2)
-        Debug("send: " item " (active=" ActiveProcessName() ")")
-        if (kind = "e")
-            return true
-    }
-    return false
+; Bring Command Palette's text up to date with `current`: Backspace for
+; characters erased after they were sent, then the new characters.
+SyncText(current) {
+    global SentText
+    change := TextChange(SentText, current)
+    if (change.erase > 0)
+        Send "{Blind}{Backspace " change.erase "}"
+    if (change.add != "")
+        Send "{Blind}{Text}" change.add
+    if (change.erase > 0 || change.add != "")
+        Debug("send: erase " change.erase ", text [" change.add "] (active=" ActiveProcessName() ")")
+    SentText := current
+}
+
+; How to turn text `old` into `new` by erasing from the end and typing:
+; {erase: characters to erase, add: text to type after that}
+TextChange(old, new) {
+    same := 0
+    limit := Min(StrLen(old), StrLen(new))
+    while (same < limit && SubStr(old, same + 1, 1) == SubStr(new, same + 1, 1))
+        same += 1
+    return {erase: StrLen(old) - same, add: SubStr(new, same + 1)}
 }
 
 ModifiersOtherThanShiftDown() {
