@@ -106,12 +106,12 @@ AssertEq(ForegroundHook != 0, true, "foreground-change event hook installed")
 ; --- On only while Command Palette runs --------------------------------------------
 AssertEq(A_IsSuspended, 1, "hotkeys off: Command Palette is not running")
 WatchStart()
-AssertEq(Waiting = "" || !Waiting.InProgress, true, "no capture while Command Palette is not running")
+AssertEq(Capture = "" || !Capture.InProgress, true, "no capture while Command Palette is not running")
 CmdPalRunning := true
 ApplySuspend()
 AssertEq(A_IsSuspended, 0, "hotkeys on when Command Palette is running")
 WatchStart()
-AssertEq(Waiting = "" || !Waiting.InProgress, true, "no capture while Start is not in front")
+AssertEq(Capture = "" || !Capture.InProgress, true, "no capture while Start is not in front")
 AssertNoThrow(ToggleSuspend, "Suspend via tray menu")
 AssertEq(A_IsSuspended, 1, "hotkeys off when suspended from the tray")
 AssertEq(A_IconTip, "PowerToys Command Palette - Start Search (Suspended)", "tray tip shows suspended")
@@ -136,18 +136,18 @@ AssertEq(TC("Gr" Chr(0xF6), "Gr" Chr(0xF6) Chr(0xDF) "e"), "0|" Chr(0xDF) "e", "
 
 ; --- Full handoff when Command Palette does not open -------------------------------
 ; Command Palette isn't installed in CI, so this runs the fallback path end to
-; end: wait for Command Palette, reopen Windows Search, send the text.
-StartWaiting()
-AssertEq(Waiting.InProgress, 1, "waiting capture starts")
+; end: wait for Command Palette, retry, then give the text to Windows Search.
+StartCapture()
+AssertEq(Capture.InProgress, 1, "capture starts")
+first := Capture
 BeginHandoff("test")
-AssertEq(Waiting.InProgress, 0, "waiting capture stops at handoff start")
-AssertEq(Capture.InProgress, 1, "handoff capture running")
-AssertEq(Capture.VisibleNonText, 0, "handoff capture holds back all keys")
+AssertEq(Capture = first, true, "the same capture keeps holding the typing")
+AssertEq(Capture.VisibleNonText, 0, "every key is held back during the handoff")
 start := A_TickCount
 AssertNoThrow(Handoff, "handoff runs without errors when Command Palette does not open")
 elapsed := A_TickCount - start
 AssertEq(HandoffActive, false, "handoff flag cleared afterwards")
-AssertEq(Capture.InProgress, 0, "handoff capture stopped")
+AssertEq(Capture.InProgress, 0, "capture stopped")
 AssertEq(elapsed >= 2900 && elapsed < 8000, true, "waited ~3s for Command Palette (took " elapsed "ms)")
 try Send "{Escape}"  ; close Windows Search opened by the fallback
 

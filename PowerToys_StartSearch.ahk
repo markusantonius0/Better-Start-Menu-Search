@@ -28,11 +28,12 @@ SetStoreCapsLockMode false
 ;   kept away from Start (with your own keyboard layout, AltGr, dead keys and
 ;   CapsLock applied), while other keys (arrows, Enter, Escape...) still work
 ;   in Start as usual.
-; - The first character typed starts the handoff. The same InputHook keeps
-;   collecting everything typed, in order, until Command Palette is ready and
-;   the typing pauses. Everything is sent as it comes in, so a burst of typing
-;   never switches midway from sent text to direct keystrokes (Command Palette
-;   may process those two out of order).
+; - The first character typed starts the handoff: Command Palette is opened
+;   (which closes Start) and the same InputHook holds everything typed, in
+;   order, until Command Palette is ready and the typing pauses. The held text
+;   is sent as it comes in, so a burst of typing never switches midway from
+;   sent text to direct keystrokes (Command Palette may process those two out
+;   of order).
 ;
 ; NOTE: Keep this file ASCII-only. Windows PowerShell 5.1 and some editors
 ; mangle non-ASCII characters when the file is read without a BOM.
@@ -53,8 +54,7 @@ global CmdPalRunning := false
 global UserSuspended := false
 
 ; Typing capture
-global Waiting := ""         ; InputHook waiting in Start for the first character
-global Capture := ""         ; InputHook collecting the rest during a handoff
+global Capture := ""         ; InputHook holding typing while Start is open
 global HandoffActive := false
 global PrefixKeys := ""      ; keys to send before the text (Ctrl+V)
 global SentText := ""        ; typed text already sent to Command Palette
@@ -206,59 +206,39 @@ JsonTopLevelObject(json, name) {
 ; --- Watching Start ----------------------------------------------------------------
 
 ; Called when the foreground window changes (and every 250 ms as a safety net):
-; wait for typing while Start / Windows Search is in front, stop otherwise.
+; capture typing while Start / Windows Search is in front, stop otherwise.
 WatchStart(*) {
     Critical "On"
     if HandoffActive
         return
-    watching := Waiting != "" && Waiting.InProgress
+    watching := Capture != "" && Capture.InProgress
     if (IsEnabled() && WinActive("ahk_group StartMenu")) {
         if !watching
-            StartWaiting()
+            StartCapture()
     } else if watching {
-        Waiting.Stop()
+        Capture.Stop()
         Debug("watch: stopped (active=" ActiveProcessName() ")")
     }
 }
 
-; The InputHook that waits in Start: it keeps typed characters away from Start
-; (other keys still work there), and the first one starts the handoff.
-StartWaiting() {
-    global Waiting
-    ih := NewInputHook("waiting")
-    ih.VisibleNonText := true
-    ih.OnChar := WaitingOnChar
-    ih.Start()
-    Waiting := ih
-    Debug("capture: waiting in " ActiveProcessName())
-}
-
-; The InputHook that collects everything typed during a handoff. Its text is
-; read directly (no callbacks), so nothing depends on when callbacks run.
-; Backspace edits its text; the end keys stop it and are sent after the text.
+; One InputHook per time Start is open. It keeps typed characters away from
+; Start (other keys still work there) and holds everything typed. It is never
+; replaced mid-typing: a new InputHook can miss the key after a Shift it
+; didn't see go down.
 StartCapture() {
     global Capture
-    ih := NewInputHook("capture")
-    ih.VisibleNonText := false
-    ih.BackspaceIsUndo := true
-    ih.KeyOpt("{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "E")
-    ih.Start()
-    Capture := ih
-}
-
-NewInputHook(name := "") {
     ih := InputHook("")
     ih.MinSendLevel := 1               ; ignore this script's own Send
     ih.VisibleText := false            ; typed characters don't reach Start
+    ih.VisibleNonText := true          ; other keys still work in Start
+    ih.BackspaceIsUndo := true         ; Backspace edits the held text
     ; Modifier and lock keys always reach Windows, so their state stays right
     ih.KeyOpt("{LShift}{RShift}{LCtrl}{RCtrl}{LAlt}{RAlt}{LWin}{RWin}{CapsLock}{NumLock}", "V")
-    if (DebugLogFile != "") {
-        ; Diagnostics: log every key each InputHook sees
-        ih.KeyOpt("{All}", "N")
-        ih.OnKeyDown := (h, vk, sc) => Debug(name ": down vk" Format("{:02X}", vk) " input=[" h.Input "]")
-        ih.OnKeyUp := (h, vk, sc) => Debug(name ": up vk" Format("{:02X}", vk))
-    }
-    return ih
+    ih.OnChar := CaptureOnChar
+    ih.OnEnd := (h) => Debug("capture: ended (" h.EndReason " " h.EndKey ", collected=[" h.Input "])")
+    ih.Start()
+    Capture := ih
+    Debug("capture: started in " ActiveProcessName())
 }
 
 ; --- Handoff ---------------------------------------------------------------------
@@ -267,9 +247,10 @@ SummonCmdPal(*) {
     Send CmdPalHotkey
 }
 
-WaitingOnChar(ih, chars) {
+; The first character typed in Start starts the handoff
+CaptureOnChar(ih, chars) {
     Critical "On"
-    if (!HandoffActive && ih = Waiting)
+    if (!HandoffActive && ih = Capture)
         BeginHandoff("char " chars)
 }
 
@@ -278,70 +259,69 @@ OnPaste(*) {
     global PrefixKeys
     Critical "On"
     if !HandoffActive {
+        if !(Capture != "" && Capture.InProgress)
+            StartCapture()
         BeginHandoff("paste")
         PrefixKeys := "^{vk56}"
     }
 }
 
-; Start collecting everything typed, and run the handoff in its own thread.
-; The waiting InputHook keeps the characters it already has (the first one
-; included); the new one collects the rest.
+; Hold back every key from now on, and run the handoff in its own thread. The
+; held text is read straight from the InputHook, so nothing depends on when
+; its callbacks run; the end keys stop it and are sent after the text.
 BeginHandoff(reason) {
-    global HandoffActive, PrefixKeys, SentText, LastActivity, Waiting
+    global HandoffActive, PrefixKeys, SentText, LastActivity
     HandoffActive := true
     PrefixKeys := ""
     SentText := ""
     LastActivity := A_TickCount
-    ; The character was typed with AltGr/Alt held and kept from Start: press a
-    ; key that does nothing, so releasing Alt doesn't open Start's menu mode
-    ; (Windows treats Alt pressed and released alone as a menu key).
+    Capture.OnChar := ""
+    Capture.VisibleNonText := false
+    Capture.KeyOpt("{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "E")
+    ; Typed with AltGr/Alt held and kept from Start: press a key that does
+    ; nothing, so releasing Alt doesn't put Start into menu mode
     if GetKeyState("Alt")
         Send "{Blind}{vkE8}"
-    StartCapture()
-    if (Waiting = "")
-        Waiting := NewInputHook()      ; nothing waited (paste from a fresh Start)
-    else if Waiting.InProgress
-        Waiting.Stop()
     Debug("handoff starts on " reason " (active=" ActiveProcessName() ")")
     SetTimer Handoff, -1
 }
 
-; Everything typed since the handoff started, in order
-TypedText() {
-    return Waiting.Input Capture.Input
-}
-
-; Close Start, open Command Palette, and send everything typed into it.
+; Open Command Palette (which closes Start) and send everything typed into it.
 Handoff() {
     global HandoffActive, LastActivity
     try {
-        ; 1. Close Start / Windows Search. If only Shift is held (someone typing a
-        ;    capital or symbol right now), leave it alone so their next key keeps it.
-        Send ModifiersOtherThanShiftDown() ? "{Escape}" : "{Blind}{Escape}"
-        Debug("handoff: Escape sent")
-        Sleep 50
-
-        ; 2. Open Command Palette and wait for its search box
+        ; 1. Open Command Palette. Taking the focus closes Start by itself, so
+        ;    no Escape is needed (with Ctrl held, that would be Ctrl+Esc, which
+        ;    opens Start). If it doesn't appear quickly, close Start and retry.
         SummonCmdPal()
-        ready := WaitForCmdPalReady()
+        ready := WaitForCmdPalReady(1)
+        if (!ready && !ModifiersOtherThanShiftDown()) {
+            Debug("handoff: Command Palette not open yet; closing Start and retrying")
+            Send "{Blind}{Escape}"
+            Sleep 50
+            SummonCmdPal()
+            ready := WaitForCmdPalReady(2)
+        }
         Debug("handoff: sent " CmdPalHotkey ", Command Palette " (ready ? "ready" : "did not open") " (active=" ActiveProcessName() ")")
         if !ready {
             ; Command Palette did not open (for example, its hotkey changed in
             ; the last two seconds). Give the text to Windows Search instead.
             TrayTip "Command Palette did not open, so your search went to Windows Search.", "PowerToys Start Search", "Iconi"
-            Send "{LWin}"
-            WaitForStart(2)
+            if !WinActive("ahk_group StartMenu") {
+                Send "{LWin}"
+                WaitForStart(2)
+            }
             Sleep 150
         }
 
-        ; 3. Send what was typed, and keep collecting and sending until the
-        ;    typing pauses (or an end key such as Enter is pressed)
+        ; 2. Send what was typed, and keep holding and sending until the typing
+        ;    pauses (or an end key such as Enter is pressed)
         if (PrefixKeys != "")
             Send PrefixKeys
         started := A_TickCount
         seen := ""
         Loop {
-            text := TypedText()
+            text := Capture.Input
             if (text != seen) {
                 seen := text
                 LastActivity := A_TickCount
@@ -354,12 +334,12 @@ Handoff() {
             Sleep 25
         }
     } finally {
-        ; Stop collecting and send the rest. Critical, so nothing typed now can
-        ; get ahead of the text still to be sent.
+        ; Stop holding keys and send the rest. Critical, so nothing typed now
+        ; can get ahead of the text still to be sent.
         Critical "On"
         if Capture.InProgress
             Capture.Stop()
-        SyncText(TypedText())
+        SyncText(Capture.Input)
         if (Capture.EndReason = "EndKey") {
             Send Capture.EndMods "{" Capture.EndKey "}"
             Debug("send: end key " Capture.EndMods "{" Capture.EndKey "}")
@@ -400,9 +380,8 @@ ModifiersOtherThanShiftDown() {
 }
 
 ; Wait for the Command Palette window to become active. Returns true if it did.
-WaitForCmdPalReady() {
-    ; Command Palette can take a moment when it was idle for a long time
-    if !WinWaitActive(CmdPalWindow, , 3)
+WaitForCmdPalReady(seconds) {
+    if !WinWaitActive(CmdPalWindow, , seconds)
         return false
     ; Give the WinUI3 XAML tree time to render and focus the search box
     Sleep 150
