@@ -286,22 +286,24 @@ BeginHandoff(reason) {
     SetTimer Handoff, -1
 }
 
-; Open Command Palette (which closes Start) and send everything typed into it.
+; Close Start, open Command Palette, and send everything typed into it.
 Handoff() {
     global HandoffActive, LastActivity
     try {
-        ; 1. Open Command Palette. Taking the focus closes Start by itself, so
-        ;    no Escape is needed (with Ctrl held, that would be Ctrl+Esc, which
-        ;    opens Start). If it doesn't appear quickly, close Start and retry.
+        ; 1. Close Start / Windows Search; Command Palette can't take the focus
+        ;    while Start has it. Wait (up to a second) for Ctrl/Alt to be let go
+        ;    first, e.g. after an AltGr character: Escape with Ctrl held would
+        ;    be Ctrl+Esc, which opens Start. A held Shift is left alone so the
+        ;    user's next key keeps it.
+        deadline := A_TickCount + 1000
+        while (ModifiersOtherThanShiftDown() && A_TickCount < deadline)
+            Sleep 10
+        Send ModifiersOtherThanShiftDown() ? "{Escape}" : "{Blind}{Escape}"
+        Sleep 50
+
+        ; 2. Open Command Palette and wait for its search box
         SummonCmdPal()
-        ready := WaitForCmdPalReady(1)
-        if (!ready && !ModifiersOtherThanShiftDown()) {
-            Debug("handoff: Command Palette not open yet; closing Start and retrying")
-            Send "{Blind}{Escape}"
-            Sleep 50
-            SummonCmdPal()
-            ready := WaitForCmdPalReady(2)
-        }
+        ready := WaitForCmdPalReady(3)
         Debug("handoff: sent " CmdPalHotkey ", Command Palette " (ready ? "ready" : "did not open") " (active=" ActiveProcessName() ")")
         if !ready {
             ; Command Palette did not open (for example, its hotkey changed in
@@ -314,7 +316,7 @@ Handoff() {
             Sleep 150
         }
 
-        ; 2. Send what was typed, and keep holding and sending until the typing
+        ; 3. Send what was typed, and keep holding and sending until the typing
         ;    pauses (or an end key such as Enter is pressed)
         if (PrefixKeys != "")
             Send PrefixKeys
