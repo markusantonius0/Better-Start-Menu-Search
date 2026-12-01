@@ -179,6 +179,26 @@ HandoffActive := false
 PendingItems := []
 Critical "Off"  ; OnKey (normally its own hotkey thread) left this thread Critical
 
+; --- Typing queued during a handoff (InputHook callbacks, in order) --------------
+PendingItems := ["tab"]
+QueueText("c")
+AssertEq(Join(PendingItems), "tabc", "text typed after text joins it")
+QueueBackspace()
+AssertEq(Join(PendingItems), "tab", "Backspace erases the last unsent character")
+PendingItems := ["tx"]
+QueueBackspace()
+AssertEq(PendingItems.Length, 0, "Backspace can erase the first key's character")
+QueueBackspace()
+AssertEq(Join(PendingItems), "k{Backspace}", "Backspace with nothing unsent is sent as a key")
+PendingItems := ["d{vkDC}"]
+QueueBackspace()
+AssertEq(PendingItems.Length, 0, "Backspace cancels a pending dead key")
+PendingItems := ["k^{vk56}"]
+QueueText("x")
+QueueItem("k{Enter}")
+AssertEq(Join(PendingItems), "k^{vk56}|tx|k{Enter}", "paste, text and end key stay in order")
+PendingItems := []
+
 ; --- Full handoff when Command Palette does not open -------------------------------
 ; Command Palette isn't installed in CI, so this runs the fallback path end to
 ; end: wait for Command Palette, reopen Windows Search, send the text.

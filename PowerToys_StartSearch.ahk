@@ -24,8 +24,10 @@ Persistent()
 ; - That key is turned into text right away with the user's own keyboard
 ;   layout (ToUnicodeEx), so any layout, AltGr and CapsLock work.
 ; - From then on an InputHook, which also runs inside the keyboard hook,
-;   collects everything typed until Command Palette is ready. The text is
-;   then sent in order, and anything typed meanwhile is sent too.
+;   collects everything typed, in order, until Command Palette is ready and
+;   the typing pauses. Everything is sent as it comes in, so a burst of typing
+;   never switches midway from sent text to direct keystrokes (Command
+;   Palette may process those two out of order).
 ;
 ; NOTE: Keep this file ASCII-only. Windows PowerShell 5.1 and some editors
 ; mangle non-ASCII characters when the file is read without a BOM.
@@ -47,9 +49,9 @@ global UserSuspended := false
 
 ; Handoff state
 global HandoffActive := false
-global PendingItems := []    ; keys caught by hotkeys: "t<text>", "k<keys>", "d<dead key>"
-global Capture := ""         ; InputHook collecting the rest of the typing
-global CapturedSent := 0     ; characters of Capture.Input already sent
+global PendingItems := []    ; typing not sent yet, in order: "t<text>", "k<keys>", "d<dead key>"
+global Capture := ""         ; InputHook collecting the typing during a handoff
+global LastActivity := 0     ; A_TickCount of the last key typed during a handoff
 global LastWasDeadKey := false
 
 ; Optional diagnostics: set the environment variable CMDPAL_STARTSEARCH_DEBUG=1
@@ -254,7 +256,7 @@ OnKey(thisHotkey) {
     if HandoffActive {
         ; Caught while Start was still closing: these come before anything the
         ; InputHook collects, so they keep their order.
-        PendingItems.Push(item)
+        QueueItem(item)
         Debug("key " thisHotkey ": " item " (caught during the switch)")
         return
     }
@@ -266,21 +268,83 @@ OnKey(thisHotkey) {
 
 ; Start capturing the rest of the typing. Called with the first key's item.
 BeginHandoff(item) {
-    global HandoffActive, PendingItems, Capture, CapturedSent, LastWasDeadKey
+    global HandoffActive, PendingItems, Capture, LastActivity, LastWasDeadKey
     HandoffActive := true
     PendingItems := [item]
-    CapturedSent := 0
+    LastActivity := A_TickCount
     LastWasDeadKey := false
 
     Capture := InputHook("")
     Capture.MinSendLevel := 1          ; ignore this script's own Send
     Capture.VisibleText := false       ; keep typed keys away from Start
     Capture.VisibleNonText := false
+    Capture.BackspaceIsUndo := false   ; Backspace is queued in order instead
     ; Modifier and lock keys still reach Windows, so their state stays right
     Capture.KeyOpt("{LShift}{RShift}{LCtrl}{RCtrl}{LAlt}{RAlt}{LWin}{RWin}{CapsLock}{NumLock}", "V")
-    ; Enter/Escape/Tab end the capture and are sent after the text
-    Capture.KeyOpt("{Enter}{NumpadEnter}{Escape}{Tab}", "E")
+    Capture.KeyOpt("{Backspace}", "N")
+    ; These end the capture and are sent after the text typed before them
+    Capture.KeyOpt("{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "E")
+    Capture.OnChar := CaptureOnChar
+    Capture.OnKeyDown := CaptureOnKeyDown
+    Capture.OnEnd := CaptureOnEnd
     Capture.Start()
+}
+
+; InputHook callbacks arrive in the order the keys were typed
+CaptureOnChar(ih, chars) {
+    Critical "On"
+    QueueText(chars)
+}
+
+CaptureOnKeyDown(ih, vk, sc) {
+    Critical "On"
+    if (vk = 8)
+        QueueBackspace()
+}
+
+CaptureOnEnd(ih) {
+    Critical "On"
+    if (ih.EndReason = "EndKey")
+        QueueItem("k" ih.EndMods "{" ih.EndKey "}")
+}
+
+QueueItem(item) {
+    global LastActivity
+    LastActivity := A_TickCount
+    PendingItems.Push(item)
+}
+
+QueueText(text) {
+    global PendingItems, LastActivity
+    LastActivity := A_TickCount
+    n := PendingItems.Length
+    if (n && SubStr(PendingItems[n], 1, 1) = "t")
+        PendingItems[n] .= text
+    else
+        PendingItems.Push("t" text)
+}
+
+QueueBackspace() {
+    global PendingItems, LastActivity
+    LastActivity := A_TickCount
+    n := PendingItems.Length
+    if n {
+        last := PendingItems[n]
+        kind := SubStr(last, 1, 1)
+        if (kind = "t") {
+            ; Erase the last character of text that wasn't sent yet
+            if (StrLen(last) > 2)
+                PendingItems[n] := SubStr(last, 1, -1)
+            else
+                PendingItems.Pop()
+            return
+        }
+        if (kind = "d") {
+            PendingItems.Pop()          ; Backspace cancels a dead key
+            return
+        }
+    }
+    PendingItems.Push("k{Backspace}")   ; the character was sent already
 }
 
 ; Close Start, open Command Palette, and send everything typed into it.
@@ -305,41 +369,33 @@ Handoff() {
             Sleep 150
         }
 
-        ; 3. Send what was typed so far; the capture keeps collecting
-        SendCaptured()
-    } finally {
-        ; Stop capturing and send the rest. Critical, so nothing typed now can
-        ; get ahead of the text still to be sent.
-        Critical "On"
-        Capture.Stop()
-        SendCaptured()
-        if (Capture.EndReason = "EndKey") {
-            SendInput "{" Capture.EndKey "}"
-            Debug("handoff: sent end key " Capture.EndKey)
+        ; 3. Send what was typed, and keep collecting and sending until the
+        ;    typing pauses (or an end key such as Enter is pressed)
+        started := A_TickCount
+        Loop {
+            SendQueued()
+            if !Capture.InProgress
+                break
+            if (A_TickCount - LastActivity >= 300 || A_TickCount - started >= 10000)
+                break
+            Sleep 25
         }
+    } finally {
+        if Capture.InProgress
+            Capture.Stop()
+        Sleep 20    ; let callbacks for the last keys queue them
+        Critical "On"
+        SendQueued()
         HandoffActive := false
         Debug("handoff: done")
         Critical "Off"
     }
 }
 
-; Send the items caught by hotkeys, then the captured text not sent yet.
-SendCaptured() {
-    global CapturedSent
+; Send the queued items in order
+SendQueued() {
     while PendingItems.Length
         SendItem(PendingItems.RemoveAt(1))
-
-    text := Capture.Input
-    if (StrLen(text) < CapturedSent) {
-        ; Backspace typed after part of the text was already sent
-        SendInput "{Backspace " (CapturedSent - StrLen(text)) "}"
-        Debug("send: {Backspace " (CapturedSent - StrLen(text)) "}")
-        CapturedSent := StrLen(text)
-    }
-    if (StrLen(text) > CapturedSent) {
-        SendItem("t" SubStr(text, CapturedSent + 1))
-        CapturedSent := StrLen(text)
-    }
 }
 
 SendItem(item) {
