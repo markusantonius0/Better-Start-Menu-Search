@@ -142,7 +142,7 @@ AssertEq(Capture.InProgress, 1, "capture starts")
 first := Capture
 BeginHandoff("test")
 AssertEq(Capture = first, true, "the same capture keeps holding the typing")
-AssertEq(Capture.VisibleNonText, 0, "every key is held back during the handoff")
+AssertEq(Capture.InProgress, 1, "the capture is left running unchanged")
 start := A_TickCount
 AssertNoThrow(Handoff, "handoff runs without errors when Command Palette does not open")
 elapsed := A_TickCount - start

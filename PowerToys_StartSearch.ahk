@@ -231,11 +231,16 @@ StartCapture() {
     ih.MinSendLevel := 1               ; ignore this script's own Send
     ih.VisibleText := false            ; typed characters don't reach Start
     ih.VisibleNonText := true          ; other keys still work in Start
-    ih.BackspaceIsUndo := true         ; Backspace edits the held text
+    ih.BackspaceIsUndo := true         ; Backspace edits the held text...
+    ih.KeyOpt("{Backspace}", "S")      ; ...and is held back (an empty Start search has nothing to erase)
+    ; These end the capture and are held back: outside a handoff they are sent
+    ; on to Start right away; during one, after the text typed before them.
+    ; All settings are made here: changing a running InputHook can drop a key.
+    ih.KeyOpt("{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "ES")
     ; Modifier and lock keys always reach Windows, so their state stays right
     ih.KeyOpt("{LShift}{RShift}{LCtrl}{RCtrl}{LAlt}{RAlt}{LWin}{RWin}{CapsLock}{NumLock}", "V")
     ih.OnChar := CaptureOnChar
-    ih.OnEnd := (h) => Debug("capture: ended (" h.EndReason " " h.EndKey ", collected=[" h.Input "])")
+    ih.OnEnd := CaptureOnEnd
     ih.Start()
     Capture := ih
     Debug("capture: started in " ActiveProcessName())
@@ -254,6 +259,15 @@ CaptureOnChar(ih, chars) {
         BeginHandoff("char " chars)
 }
 
+; An end key pressed in Start with nothing typed: pass it on to Start
+CaptureOnEnd(ih) {
+    Debug("capture: ended (" ih.EndReason " " ih.EndKey ", collected=[" ih.Input "])")
+    if (!HandoffActive && ih = Capture && ih.EndReason = "EndKey") {
+        Send ih.EndMods "{" ih.EndKey "}"
+        WatchStart()
+    }
+}
+
 ; Ctrl+V in Start pastes into Command Palette
 OnPaste(*) {
     global PrefixKeys
@@ -266,18 +280,15 @@ OnPaste(*) {
     }
 }
 
-; Hold back every key from now on, and run the handoff in its own thread. The
-; held text is read straight from the InputHook, so nothing depends on when
-; its callbacks run; the end keys stop it and are sent after the text.
+; Run the handoff in its own thread. The InputHook keeps running unchanged;
+; its text is read straight from it, so nothing depends on when its callbacks
+; run, and the end keys stop it and are sent after the text.
 BeginHandoff(reason) {
     global HandoffActive, PrefixKeys, SentText, LastActivity
     HandoffActive := true
     PrefixKeys := ""
     SentText := ""
     LastActivity := A_TickCount
-    Capture.OnChar := ""
-    Capture.VisibleNonText := false
-    Capture.KeyOpt("{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "E")
     ; Typed with AltGr/Alt held and kept from Start: press a key that does
     ; nothing, so releasing Alt doesn't put Start into menu mode
     if GetKeyState("Alt")
