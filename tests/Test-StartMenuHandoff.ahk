@@ -46,7 +46,8 @@ Suites := Map(
         ["{Raw}/pfad",      "/pfad",     "Shift+7 (= /) first"],
         ["{LCtrl down}{RAlt down}q{RAlt up}{LCtrl up}{Raw}mail", "@mail", "AltGr+Q (= @) first"],
         ["{Raw}mail@web",   "mail@web",  "AltGr symbol in the rest"],
-        ["{Raw}Größe",      "Größe",     "umlaut and sharp s in the rest"]
+        ["{Raw}Größe",      "Größe",     "umlaut and sharp s in the rest"],
+        ["{vkDC}{Raw}a",    "â",         "dead key ^ first, then a"]
     ]},
     "fr", {klid: "0000040C", cases: [
         ["{Raw}azerty",    "azerty",    "A (swapped with Q on AZERTY) first"],

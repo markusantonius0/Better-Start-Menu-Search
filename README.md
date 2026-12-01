@@ -91,14 +91,14 @@ A lightweight [AutoHotkey v2](https://www.autohotkey.com/) script runs in the ba
 
 ```
 User presses Win          → Start Menu opens normally
-User types a key          → AHK catches it and turns it into text with your keyboard layout
+                          → AHK starts listening for typed characters (other keys still go to Start)
+User types a character    → AHK keeps it, and every character after it, away from Start
                           → Sends Escape to dismiss Start Menu
                           → Sends your CmdPal hotkey (read from Command Palette's settings)
-                          → Collects everything typed during the switch, in order
-                          → Types it all into CmdPal's search box
+                          → Types everything you typed into CmdPal's search box, in order
 ```
 
-Keys are caught by their key code and converted with your own keyboard layout, so AltGr symbols, accents and CapsLock come out as you typed them. Catching and collecting keys happens inside the keyboard hook itself, so fast typing is never lost or reordered, even while Command Palette is still opening.
+Characters are produced with your own keyboard layout, so AltGr symbols, accents, dead keys and CapsLock come out as you typed them. Everything is collected by one listener inside the keyboard hook from the moment Start opens, so fast typing is never lost or reordered, even while Command Palette is still opening.
 
 The script only activates while Start or Windows Search has focus (`StartMenuExperienceHost.exe`, `SearchHost.exe`, or `SearchApp.exe` on Windows 10) **and** Command Palette is running. If PowerToys is closed, Start and Windows Search work exactly as normal. All other applications and keyboard shortcuts (`Win+E`, `Win+L`, `Alt+Tab`, etc.) are unaffected.
 
@@ -114,11 +114,34 @@ Look for the green **H** icon in your Windows taskbar system tray:
 
 ## Requirements
 
-- **Windows 11** (Windows 10 may work but is untested)
+- **Windows 11 or Windows 10**, x64 or ARM64
 - **[Microsoft PowerToys](https://github.com/microsoft/PowerToys)** with Command Palette enabled
 - **[AutoHotkey v2](https://www.autohotkey.com/)** (v2.0+)
 
-All prerequisites are installed automatically by `Setup.ps1` via [winget](https://learn.microsoft.com/windows/package-manager/winget/).
+All prerequisites are installed automatically by `Setup.ps1` via [winget](https://learn.microsoft.com/windows/package-manager/winget/), for the current user only (no administrator rights needed). Without winget, install PowerToys and AutoHotkey yourself first; setup then uses them.
+
+## Compatibility
+
+Every change is tested automatically on clean Windows machines ([`compat.yml`](.github/workflows/compat.yml)): install, real typing in the Start menu, reinstall, and uninstall.
+
+| Tested situation | Result |
+|---|---|
+| Windows 11 (Windows Server 2025 shell), x64 | ✅ |
+| Windows 10 (Windows Server 2022 shell, build 20348), x64 | ✅ |
+| Windows 11 on ARM64 | ✅ |
+| US, German (QWERTZ) and French (AZERTY) keyboards, including AltGr characters, dead keys and CapsLock | ✅ |
+| Fast typing, Backspace during the switch to Command Palette | ✅ nothing lost or reordered |
+| PowerToys and AutoHotkey already installed (for all users), Command Palette turned off | ✅ setup turns it on |
+| Custom Command Palette hotkey | ✅ picked up automatically |
+| Manual install from a folder with spaces and accented characters | ✅ |
+| Upgrade from v1.0.0 and v1.0.1 | ✅ |
+| PowerToys not running | ✅ Start and Windows Search work as normal |
+| No winget | ✅ setup explains what to install, and the installer reports it |
+
+Not covered by the automated tests:
+
+- **Input methods (IMEs)** for Chinese, Japanese, or Korean.
+- **Standard (non-administrator) accounts.** Setup installs everything per-user, so it should not need administrator rights, but the test machines run as administrator.
 
 ## Files
 
