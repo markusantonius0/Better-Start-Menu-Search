@@ -216,6 +216,13 @@ function Assert-Installed([string]$Dir) {
     Check (Test-Path (Join-Path $Dir 'PowerToys_StartSearch.ahk')) "script present in $Dir"
     $ini = Join-Path $Dir 'settings.ini'
     Check (Test-Path $ini) 'settings.ini written by setup'
+    if (-not (Test-Path $ini)) {
+        # Setup.ps1 did not finish: show why
+        if (Test-Path $SetupLog) { Get-Content $SetupLog -Tail 40 | ForEach-Object { Info "setup log: $_" } }
+        else { Info "no setup log at $SetupLog" }
+        $inno = Get-ChildItem $Artifacts -Filter 'inno-*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+        if ($inno) { Get-Content $inno.FullName -Tail 25 | ForEach-Object { Info "installer log: $_" } }
+    }
     if (Test-Path $ini) { Info "settings.ini: $((Get-Content $ini) -join ' ')" }
 
     Check (Test-Path $StartupLnk) 'startup shortcut exists'
