@@ -145,8 +145,12 @@ PendingItems := []
 ; Command Palette isn't installed in CI, so this runs the fallback path end to
 ; end: wait for Command Palette, reopen Windows Search, send the text.
 StartCapture()
-AssertEq(Capture.InProgress, 1, "capture starts")
+AssertEq(Capture.InProgress, 1, "waiting capture starts")
+waiting := Capture
 BeginHandoff("test")
+AssertEq(waiting.InProgress, 0, "waiting capture replaced at handoff start")
+AssertEq(Capture.InProgress, 1, "handoff capture running")
+AssertEq(Capture.VisibleNonText, 0, "handoff capture holds back all keys")
 QueueText("Ca")
 start := A_TickCount
 AssertNoThrow(Handoff, "handoff runs without errors when Command Palette does not open")

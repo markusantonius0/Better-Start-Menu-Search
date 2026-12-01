@@ -219,20 +219,27 @@ WatchStart(*) {
     }
 }
 
-StartCapture() {
+; Start an InputHook. While waiting in Start (forHandoff false) it only keeps
+; typed characters away from Start; other keys still work there. During a
+; handoff (forHandoff true) it holds back every key and queues editing and
+; navigation keys too. A capture's settings are never changed while it runs.
+StartCapture(forHandoff := false) {
     global Capture
-    Capture := InputHook("")
-    Capture.MinSendLevel := 1          ; ignore this script's own Send
-    Capture.VisibleText := false       ; typed characters don't reach Start
-    Capture.VisibleNonText := true     ; other keys still work in Start
-    Capture.BackspaceIsUndo := false
+    ih := InputHook("")
+    ih.MinSendLevel := 1               ; ignore this script's own Send
+    ih.VisibleText := false            ; typed characters don't reach Start
+    ih.VisibleNonText := !forHandoff
+    ih.BackspaceIsUndo := false
     ; Modifier and lock keys always reach Windows, so their state stays right
-    Capture.KeyOpt("{LShift}{RShift}{LCtrl}{RCtrl}{LAlt}{RAlt}{LWin}{RWin}{CapsLock}{NumLock}", "V")
-    Capture.OnChar := CaptureOnChar
-    Capture.OnKeyDown := CaptureOnKeyDown
-    Capture.OnEnd := CaptureOnEnd
-    Capture.Start()
-    Debug("watch: capturing in " ActiveProcessName())
+    ih.KeyOpt("{LShift}{RShift}{LCtrl}{RCtrl}{LAlt}{RAlt}{LWin}{RWin}{CapsLock}{NumLock}", "V")
+    if forHandoff
+        ih.KeyOpt("{Backspace}{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "N")
+    ih.OnChar := CaptureOnChar
+    ih.OnKeyDown := CaptureOnKeyDown
+    ih.OnEnd := CaptureOnEnd
+    ih.Start()
+    Capture := ih
+    Debug("capture: started " (forHandoff ? "for the handoff" : "waiting in " ActiveProcessName()))
 }
 
 ; --- Handoff ---------------------------------------------------------------------
@@ -252,6 +259,8 @@ CaptureOnChar(ih, chars) {
         }
         BeginHandoff("char " chars)
     }
+    ; Characters the waiting capture collected before it was replaced still
+    ; arrive here, in order, ahead of what the handoff capture collects
     QueueText(chars)
 }
 
@@ -271,32 +280,28 @@ CaptureOnKeyDown(ih, vk, sc) {
 }
 
 CaptureOnEnd(ih) {
-    Debug("capture: ended (" ih.EndReason ", handoff=" HandoffActive ")")
+    Debug("capture: ended (" ih.EndReason ", handoff=" HandoffActive ", collected=" ih.Input ")")
 }
 
 ; Ctrl+V in Start pastes into Command Palette
 OnPaste(*) {
     Critical "On"
-    if !HandoffActive {
-        if !(Capture != "" && Capture.InProgress)
-            StartCapture()
+    if !HandoffActive
         BeginHandoff("paste")
-    }
     QueueItem("k^{vk56}")
 }
 
-; Switch the capture from waiting in Start to collecting all typing, and run
-; the handoff in its own thread.
+; Replace the waiting capture with one that collects all typing, and run the
+; handoff in its own thread.
 BeginHandoff(reason) {
     global HandoffActive, PendingItems, LastActivity
     HandoffActive := true
     PendingItems := []
     LastActivity := A_TickCount
-    ; From now on other keys are held back too, and editing and navigation keys
-    ; are queued in order with the characters (no end keys: the capture only
-    ; ends when the handoff stops it)
-    Capture.VisibleNonText := false
-    Capture.KeyOpt("{Backspace}{Enter}{NumpadEnter}{Escape}{Tab}{Up}{Down}{Left}{Right}{PgUp}{PgDn}{Home}{End}{Delete}", "N")
+    waiting := Capture
+    StartCapture(true)
+    if (waiting != "" && waiting.InProgress)
+        waiting.Stop()
     Debug("handoff starts on " reason " (active=" ActiveProcessName() ")")
     SetTimer Handoff, -1
 }
