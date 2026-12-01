@@ -309,9 +309,18 @@ Handoff() {
         ;    let go first: Escape with Ctrl held would be Ctrl+Esc (which opens
         ;    Start), and keys sent while Shift is held can disturb the capture.
         ;    The capture keeps holding everything typed meanwhile.
+        ;    Also wait for a short gap between keystrokes (no new text for 40 ms)
+        ;    so the Escape doesn't land in the middle of a keystroke, which
+        ;    could drop that key.
         deadline := A_TickCount + 1000
-        while (AnyModifierDown() && A_TickCount < deadline)
-            Sleep 10
+        lastText := Capture.Input, lastChange := A_TickCount
+        while (A_TickCount < deadline) {
+            if (Capture.Input != lastText)
+                lastText := Capture.Input, lastChange := A_TickCount
+            if (!AnyModifierDown() && A_TickCount - lastChange >= 40)
+                break
+            Sleep 5
+        }
         Send ModifiersOtherThanShiftDown() ? "{Escape}" : "{Blind}{Escape}"
         Sleep 50
 

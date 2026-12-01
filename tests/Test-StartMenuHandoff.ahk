@@ -151,6 +151,11 @@ IsStartActive() {
 ; Open Start with the Win key; if that doesn't work, try Ctrl+Esc, then the
 ; taskbar's "open Start" system command
 OpenStart() {
+    ; The ARM64 runner image can pop up a WSL console window at any time,
+    ; which takes the focus from Start
+    for exe in ["wsl.exe", "wslhost.exe"]
+        while ProcessExist(exe)
+            ProcessClose exe
     Send "{LWin}"
     if WaitStart(5)
         return true
