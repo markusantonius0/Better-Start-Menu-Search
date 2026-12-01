@@ -309,19 +309,19 @@ Handoff() {
         ;    let go first: Escape with Ctrl held would be Ctrl+Esc (which opens
         ;    Start), and keys sent while Shift is held can disturb the capture.
         ;    The capture keeps holding everything typed meanwhile.
-        ;    Also wait for a short gap between keystrokes (no new text for 40 ms)
-        ;    so the Escape doesn't land in the middle of a keystroke, which
-        ;    could drop that key.
+        ;    Also wait for a pause in the typing (no new text for 150 ms): a key
+        ;    typed just after the Escape, while Start is closing, can be lost.
         deadline := A_TickCount + 1000
         lastText := Capture.Input, lastChange := A_TickCount
         while (A_TickCount < deadline) {
             if (Capture.Input != lastText)
                 lastText := Capture.Input, lastChange := A_TickCount
-            if (!AnyModifierDown() && A_TickCount - lastChange >= 40)
+            if (!AnyModifierDown() && A_TickCount - lastChange >= 150)
                 break
             Sleep 5
         }
         Send ModifiersOtherThanShiftDown() ? "{Escape}" : "{Blind}{Escape}"
+        Debug("handoff: Escape sent (text so far [" Capture.Input "])")
         Sleep 50
 
         ; 2. Open Command Palette and wait for its search box. Its hotkey
