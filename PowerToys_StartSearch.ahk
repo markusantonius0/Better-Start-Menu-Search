@@ -105,10 +105,11 @@ ToggleSuspend(*) {
     }
 }
 
-; Hotkeys are on only while Command Palette is running and the user has not
-; suspended the script from the tray.
+; Hotkeys are on only while Command Palette is running, no handoff is under way
+; (the InputHook takes all keys then), and the user has not suspended the
+; script from the tray.
 ApplySuspend() {
-    shouldSuspend := UserSuspended || !CmdPalRunning
+    shouldSuspend := UserSuspended || !CmdPalRunning || HandoffActive
     if (shouldSuspend != A_IsSuspended)
         Suspend shouldSuspend
 }
@@ -295,6 +296,10 @@ BeginHandoff(item) {
     Capture.OnKeyDown := CaptureOnKeyDown
     Capture.OnEnd := CaptureOnEnd
     Capture.Start()
+    ; Turn the typing hotkeys off until the handoff ends, so every further key
+    ; goes to the capture. Otherwise a key pressed while Start is still closing
+    ; could be taken by a hotkey that then doesn't run once Start is gone.
+    ApplySuspend()
 }
 
 ; InputHook callbacks arrive in the order the keys were typed
@@ -395,6 +400,7 @@ Handoff() {
         Critical "On"
         SendQueued()
         HandoffActive := false
+        ApplySuspend()
         Debug("handoff: done")
         Critical "Off"
     }

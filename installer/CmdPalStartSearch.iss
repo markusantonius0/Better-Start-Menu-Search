@@ -54,10 +54,21 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
   Started, PrevRedirection: Boolean;
-  Msg: String;
+  Msg, OldUninstaller: String;
 begin
   if CurStep <> ssPostInstall then
     Exit;
+
+  // v1.0.0 installed in 32-bit mode and has its own uninstaller (unins000).
+  // Later versions register a new one, so the old one would be left behind
+  // when uninstalling. Remove it once a newer uninstaller is registered.
+  OldUninstaller := ExpandConstant('{app}\unins000.exe');
+  if (CompareText(ExpandConstant('{uninstallexe}'), OldUninstaller) <> 0) and FileExists(OldUninstaller) then
+  begin
+    DeleteFile(OldUninstaller);
+    DeleteFile(ExpandConstant('{app}\unins000.dat'));
+    Log('Removed the uninstaller left by an older version: ' + OldUninstaller);
+  end;
 
   WizardForm.StatusLabel.Caption := 'Configuring CmdPal Start Search (this can take a few minutes the first time)...';
   // Use 64-bit PowerShell: 32-bit PowerShell sees "Program Files (x86)" as Program Files
