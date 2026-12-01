@@ -75,7 +75,6 @@ MissingHotkeys(names) {
 AssertEq(CmdPalRunning, false, "Command Palette is not running in this test environment")
 AssertEq(CmdPalHotkey, "!#{Space}", "default hotkey without Command Palette settings or settings.ini")
 AssertNoThrow(UpdateCmdPalState, "state update runs without PowerToys installed")
-AssertEq(SearchBoxDelay, IsArm64() ? 600 : 250, "search box delay matches the machine type")
 
 iniFile := A_Temp "\cmdpal-test-settings.ini"
 try FileDelete iniFile

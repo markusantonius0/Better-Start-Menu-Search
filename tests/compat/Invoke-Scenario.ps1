@@ -131,9 +131,14 @@ function Start-PowerToys([string]$Exe = (Get-PowerToysExe)) {
 }
 
 # PowerToys' first-run / settings window (and, on the ARM64 runner image, a WSL
-# console window) could take the focus during typing tests
+# console window and Windows' full-screen "Choose privacy settings" page) could
+# take the focus during typing tests
 function Close-PopupWindows {
-    Get-Process -Name 'PowerToys.Settings', 'PowerToys.OOBE', 'wsl', 'wslhost' -ErrorAction SilentlyContinue |
+    # Turn the post-setup privacy page off (it is shown by CloudExperienceHost)
+    $oobe = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+    New-Item -Path $oobe -Force -ErrorAction SilentlyContinue | Out-Null
+    Set-ItemProperty -Path $oobe -Name DisablePrivacyExperience -Value 1 -Type DWord -ErrorAction SilentlyContinue
+    Get-Process -Name 'PowerToys.Settings', 'PowerToys.OOBE', 'wsl', 'wslhost', 'UserOOBEBroker', 'WWAHost' -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
