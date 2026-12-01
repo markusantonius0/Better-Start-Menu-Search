@@ -52,6 +52,9 @@ $StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'CmdPalStartSe
 $SetupLog   = Join-Path $env:TEMP 'CmdPalStartSearch-Setup.log'
 $UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C37A8B2-AFB7-4A04-9B70-0AA245447B15}_is1'
 $PTSettings = Join-Path $env:LOCALAPPDATA 'Microsoft\PowerToys\settings.json'
+# The interceptor logs key events here (it inherits this through the installer)
+$env:CMDPAL_STARTSEARCH_DEBUG = '1'
+$DebugLog   = Join-Path $env:TEMP 'CmdPalStartSearch-debug.log'
 $script:Failures = 0
 
 # -- Reporting ------------------------------------------------------------------
@@ -218,11 +221,16 @@ function Invoke-Handoff([string]$Suite) {
     $ahk = (Get-Interceptor | Select-Object -First 1).ExecutablePath
     if (-not $ahk) { Fail "no interceptor running, cannot run typing suite '$Suite'"; return }
     $out = Join-Path $Artifacts "typing-$Suite-$(Get-Date -Format HHmmss).txt"
+    $debugStart = if (Test-Path $DebugLog) { (Get-Content $DebugLog).Count } else { 0 }
     $p = Start-Process $ahk -ArgumentList "/ErrorStdOut `"$RepoRoot\tests\Test-StartMenuHandoff.ahk`" $Suite" `
         -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError "$out.err"
     $null = $p.Handle
     if (-not $p.WaitForExit(300000)) { $p.Kill(); Fail "typing suite '$Suite' timed out"; return }
     Get-Content $out, "$out.err" -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
+    if ($p.ExitCode -ne 0 -and (Test-Path $DebugLog)) {
+        Write-Host "  --- interceptor debug log for this suite ---"
+        Get-Content $DebugLog | Select-Object -Skip $debugStart | Where-Object { $_ -notmatch ' check .* -> 0 ' } | ForEach-Object { Write-Host "  | $_" }
+    }
     Check ($p.ExitCode -eq 0) "typing suite '$Suite'"
 }
 

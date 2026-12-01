@@ -1,5 +1,7 @@
 ﻿#Requires AutoHotkey v2.0
 #SingleInstance Force
+#MaxThreadsPerHotkey 4
+#MaxThreadsBuffer true
 Persistent()
 ; Replayed keys must honor CapsLock like the user's own typing, so don't let
 ; Send turn CapsLock off while sending
@@ -46,6 +48,20 @@ global CmdPalRunning := false
 global HandoffActive := false
 global PendingKeys := []
 
+; Optional diagnostics: set the environment variable CMDPAL_STARTSEARCH_DEBUG=1
+; to log key events to %TEMP%\CmdPalStartSearch-debug.log
+global DebugLogFile := EnvGet("CMDPAL_STARTSEARCH_DEBUG") ? A_Temp "\CmdPalStartSearch-debug.log" : ""
+
+Debug(msg) {
+    if (DebugLogFile != "")
+        try FileAppend A_TickCount " " msg "`n", DebugLogFile, "UTF-8"
+}
+
+ActiveProcessName() {
+    try return WinGetProcessName("A")
+    return "-"
+}
+
 A_IconTip := "PowerToys Command Palette - Start Search"
 
 ; --- System Tray Configuration ------------------------------------------------
@@ -90,6 +106,7 @@ UpdateCmdPalState() {
     if (sendKeys = "")
         sendKeys := IniRead(A_ScriptDir "\settings.ini", "CmdPal", "Hotkey", "!#{Space}")
     CmdPalHotkey := sendKeys
+    Debug("state: running=" CmdPalRunning " hotkey=" CmdPalHotkey " settings=" file)
 }
 
 FindCmdPalSettings() {
@@ -161,8 +178,11 @@ IsStartActive() {
 
 ; Typing keys start a handoff while Start/Search has the focus and Command
 ; Palette is running, and are queued while a handoff is under way.
-TypingKeysActive(*) {
-    return HandoffActive || (CmdPalRunning && IsStartActive())
+TypingKeysActive(thisHotkey := "") {
+    result := HandoffActive || (CmdPalRunning && IsStartActive())
+    if (DebugLogFile != "")
+        Debug("check " thisHotkey " -> " (result ? 1 : 0) " (handoff=" HandoffActive " running=" CmdPalRunning " active=" ActiveProcessName() ")")
+    return result
 }
 
 ; Editing keys (Backspace, Enter, arrows, ...) are only caught during a handoff
@@ -194,16 +214,21 @@ OnKey(thisHotkey) {
     keys := KeystrokeFor(thisHotkey)
     if HandoffActive {
         PendingKeys.Push(keys)      ; typed during the switch: replay in order
+        Debug("key " thisHotkey ": queued (" PendingKeys.Length ")")
         return
     }
     if !IsStartActive() {
         SendInput keys              ; arrived just after a handoff ended
+        Debug("key " thisHotkey ": sent straight to " ActiveProcessName())
         return
     }
     HandoffActive := true
     PendingKeys := [keys]
-    Critical "Off"
-    Handoff()
+    Debug("key " thisHotkey ": handoff starts")
+    ; Run the handoff in its own thread so this hotkey is free again at once:
+    ; a hotkey whose thread is still running drops further presses of its key,
+    ; so the second c of "calc" would be lost if the handoff ran here.
+    SetTimer Handoff, -1
 }
 
 ; Close Start, open Command Palette, and replay the queued keys into it.
@@ -212,11 +237,15 @@ Handoff() {
     try {
         ; 1. Close Start / Windows Search
         SendInput "{Escape}"
+        Debug("handoff: Escape sent")
         Sleep 50
 
         ; 2. Open Command Palette and wait for its search box
         SummonCmdPal()
-        if !WaitForCmdPalReady() {
+        Debug("handoff: sent " CmdPalHotkey)
+        ready := WaitForCmdPalReady()
+        Debug("handoff: Command Palette " (ready ? "ready" : "did not open") ", active=" ActiveProcessName())
+        if !ready {
             ; Command Palette did not open (for example, its hotkey changed in
             ; the last two seconds). Give the keys to Windows Search instead.
             TrayTip "Command Palette did not open, so your search went to Windows Search.", "PowerToys Start Search", "Iconi"
@@ -233,13 +262,17 @@ Handoff() {
         Critical "On"
         ReplayPendingKeys()
         HandoffActive := false
+        Debug("handoff: done")
         Critical "Off"
     }
 }
 
 ReplayPendingKeys() {
-    while PendingKeys.Length
-        SendInput PendingKeys.RemoveAt(1)
+    while PendingKeys.Length {
+        keys := PendingKeys.RemoveAt(1)
+        SendInput keys
+        Debug("replay " keys " -> " ActiveProcessName())
+    }
 }
 
 ; Wait for the Command Palette window to become active. Returns true if it did.

@@ -87,7 +87,9 @@ RunCase(keys, expected, desc, klid, capsLock := false) {
     if !SwitchLayout(klid)
         return CaseFail(desc, "keyboard layout " klid " is not active in Start (active: " ActiveLayout() ")")
 
+    t0 := A_TickCount
     SendEvent keys
+    Log("      " desc ": typed " keys " at " t0 "-" A_TickCount)
     if !WinWaitActive(CmdPal, , 6)
         return CaseFail(desc, "Command Palette did not become active (active: " ActiveProcess() ")")
     Sleep 1200
