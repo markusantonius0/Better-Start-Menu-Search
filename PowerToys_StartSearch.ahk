@@ -350,6 +350,15 @@ Handoff() {
             ; Command Palette did not open (for example, its hotkey changed in
             ; the last two seconds). Give the text to Windows Search instead.
             TrayTip "Command Palette did not open, so your search went to Windows Search.", "PowerToys Start Search", "Iconi"
+            ; Don't leave a Command Palette that opened without the keyboard
+            ; focus floating on screen: it couldn't be typed in, and it only
+            ; closes itself when it loses the focus it never had. Its hotkey
+            ; hides it.
+            if WinExist(CmdPalWindow) {
+                Debug("handoff: hiding Command Palette, which is open without the focus")
+                SummonCmdPal()
+                Sleep 200
+            }
             if !WinActive("ahk_group StartMenu") {
                 Send "{LWin}"
                 WaitForStart(2)
