@@ -249,7 +249,15 @@ function Assert-Installed([string]$Dir) {
     foreach ($p in $procs) { Info "interceptor: $($p.CommandLine)" }
 
     Check ($null -ne (Get-Process PowerToys -ErrorAction SilentlyContinue)) 'PowerToys is running'
-    Check (Wait-Until { Get-Process Microsoft.CmdPal.UI -ErrorAction SilentlyContinue } 120) 'Command Palette is running'
+    $cmdPalUp = Wait-Until { Get-Process Microsoft.CmdPal.UI -ErrorAction SilentlyContinue } 120
+    Check $cmdPalUp 'Command Palette is running'
+    if (Test-Path $SetupLog) {
+        if (-not $cmdPalUp) { Get-Content $SetupLog -Tail 60 | ForEach-Object { Info "setup log: $_" } }
+        elseif (Select-String -Path $SetupLog -Pattern 'Restarting PowerToys|not running anymore' -Quiet) { Info 'setup had to start or restart PowerToys at the end' }
+    }
+    if (-not $cmdPalUp) {
+        Info "Command Palette package: $((powershell.exe -NoProfile -Command "Get-AppxPackage *CommandPalette* | ForEach-Object { `$_.PackageFullName + ' ' + `$_.Status }") -join '; ')"
+    }
 }
 
 function Assert-Uninstalled([string]$Dir, [switch]$AllowEmptyFolder) {

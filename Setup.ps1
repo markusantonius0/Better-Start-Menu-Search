@@ -406,6 +406,33 @@ if ($ptExe -and -not (Get-Process PowerToys -ErrorAction SilentlyContinue)) {
     Write-OK "PowerToys started"
 }
 
+# PowerToys installs and starts Command Palette itself the first time it runs.
+# Once in a while that doesn't happen, and then nothing here would work until
+# PowerToys is restarted. So wait for it, and restart PowerToys once if needed.
+function Wait-CmdPal {
+    param([int]$Seconds)
+    for ($i = 0; $i -lt $Seconds; $i++) {
+        if (Get-Process Microsoft.CmdPal.UI -ErrorAction SilentlyContinue) { return $true }
+        Start-Sleep -Seconds 1
+    }
+    return $false
+}
+
+Write-Step "Waiting for Command Palette to start"
+$cmdPalRunning = Wait-CmdPal 45
+if (-not $cmdPalRunning -and $ptExe) {
+    Write-Warn "Command Palette did not start. Restarting PowerToys..."
+    Get-Process PowerToys -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    Start-Process $ptExe -WorkingDirectory (Split-Path $ptExe)
+    $cmdPalRunning = Wait-CmdPal 45
+}
+if ($cmdPalRunning) {
+    Write-OK "Command Palette is running"
+} else {
+    Write-Warn "Command Palette is not running. Open PowerToys Settings > Command Palette and make sure it is turned on, or restart Windows."
+}
+
 # -- Done --------------------------------------------------------------------
 
 Write-Host ""
