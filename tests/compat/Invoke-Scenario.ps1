@@ -140,6 +140,11 @@ function Close-PopupWindows {
     Set-ItemProperty -Path $oobe -Name DisablePrivacyExperience -Value 1 -Type DWord -ErrorAction SilentlyContinue
     Get-Process -Name 'PowerToys.Settings', 'PowerToys.OOBE', 'wsl', 'wslhost', 'UserOOBEBroker', 'WWAHost' -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
+    # A Quick Settings / notification flyout left open by an earlier step
+    # (released v1.0.1 could turn a typed "a" into Win+A). Windows restarts
+    # these hosts by itself.
+    Get-Process -Name 'ShellHost', 'ShellExperienceHost' -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
 # Edit one flat JSON object (no nested braces) in a settings file, leaving the

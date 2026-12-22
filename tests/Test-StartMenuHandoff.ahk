@@ -161,6 +161,10 @@ IsStartActive() {
 ; taskbar's "open Start" system command
 OpenStart() {
     ClosePopups()
+    ; The CI runner's own console window can pop up over everything
+    for win in ["ahk_exe hosted-compute-agent.exe", "ahk_exe WindowsTerminal.exe", "ahk_class ConsoleWindowClass"]
+        for hwnd in WinGetList(win)
+            try (WinGetMinMax(hwnd) != -1) && WinMinimize(hwnd)
     Send "{LWin}"
     if WaitStart(5)
         return true
