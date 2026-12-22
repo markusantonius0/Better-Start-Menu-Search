@@ -241,7 +241,10 @@ OpenPalette(text) {
     if !WinWaitActive(CmdPal, , 6)
         return false
     Sleep 1200
-    return true
+    if WinActive(CmdPal)
+        return true
+    Log("NOTE  Command Palette opened and then closed by itself")
+    return false
 }
 
 ClickAt(pos) {

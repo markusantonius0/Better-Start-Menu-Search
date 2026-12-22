@@ -393,6 +393,14 @@ if (-not $SkipLaunch) {
     }
 }
 
+# The PowerToys process seen right after installing it can belong to its
+# installer and exit again, so make sure that it is still running now.
+if ($ptExe -and -not (Get-Process PowerToys -ErrorAction SilentlyContinue)) {
+    Write-Step "Starting PowerToys (it is not running anymore)"
+    Start-Process $ptExe -WorkingDirectory (Split-Path $ptExe)
+    Write-OK "PowerToys started"
+}
+
 # -- Done --------------------------------------------------------------------
 
 Write-Host ""

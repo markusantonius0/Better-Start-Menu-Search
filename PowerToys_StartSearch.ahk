@@ -565,30 +565,8 @@ Handoff() {
         Debug("handoff: Escape sent (text so far [" Capture.Input "])")
         Sleep 50
 
-        ; 2. Open Command Palette and wait for its search box. Its hotkey
-        ;    toggles it, so if it was already open in the background the first
-        ;    press hides it: then press again. (Only then: on a slow machine
-        ;    a second press could hide a Command Palette that is still opening.)
-        ;    If it opens but Windows keeps it behind other windows (focus
-        ;    rules right after Start closes), bring it to the front.
-        wasOpen := CmdPalShown()
-        SummonCmdPal()
-        ready := WaitForCmdPalReady(1)
-        if (!ready && wasOpen && !CmdPalShown()) {
-            Debug("handoff: Command Palette was open in the background and got hidden; pressing its hotkey again")
-            SummonCmdPal()
-            ready := WaitForCmdPalReady(1)
-        }
-        if (!ready && !CmdPalShown())
-            ready := WaitForCmdPalReady(2)   ; still starting up
-        if (!ready && (hwnd := CmdPalShown())) {
-            Debug("handoff: Command Palette is open but not in front; activating it")
-            Loop 3 {   ; Windows can refuse while Start is still closing
-                try WinActivate hwnd
-                if (ready := WaitForCmdPalReady(0.5))
-                    break
-            }
-        }
+        ; 2. Open Command Palette and wait for its search box
+        ready := OpenCmdPal()
         Debug("handoff: sent " CmdPalHotkey ", Command Palette " (ready ? "ready" : "did not open") " (active=" ActiveProcessName() ")")
         if !ready {
             ; Command Palette did not open (for example, its hotkey changed in
@@ -646,6 +624,40 @@ Handoff() {
         Critical "Off"
         WatchStart()    ; Start may be in front again (Windows Search fallback)
     }
+}
+
+; Open Command Palette and wait until it is in front. Returns true if it is.
+; Its hotkey toggles it, so it is pressed again only when Command Palette was
+; on screen before and now isn't: a second press could hide one that is still
+; opening on a slow machine. Two things can go wrong right after Start closes:
+; - Windows keeps it behind other windows (focus rules): bring it to the front.
+; - It gets the focus, loses it for a moment, and hides itself. It can then
+;   even still be the foreground window, only invisible: open it again.
+OpenCmdPal() {
+    seen := CmdPalShown() != 0
+    SummonCmdPal()
+    if WaitForCmdPalReady(1)
+        return true
+    Loop 5 {
+        if (hwnd := CmdPalShown()) {
+            seen := true
+            Debug("handoff: Command Palette is open but not in front; activating it")
+            try WinActivate hwnd
+            if WaitForCmdPalReady(0.5)
+                return true
+        } else if seen {
+            Debug("handoff: Command Palette was open and is hidden now; pressing its hotkey again")
+            SummonCmdPal()
+            if WaitForCmdPalReady(1)
+                return true
+        } else {
+            if (A_Index > 1)
+                return false
+            if WaitForCmdPalReady(2)     ; still starting up
+                return true
+        }
+    }
+    return false
 }
 
 ; Bring Command Palette's text up to date with `current`: Backspace for
@@ -711,7 +723,8 @@ WaitForCmdPalReady(seconds) {
     ; Give the WinUI3 XAML tree time to render and focus the search box
     ; (slower machines, e.g. ARM64 running x64 AutoHotkey, need the margin)
     Sleep 250
-    return true
+    ; It can hide itself again meanwhile (see OpenCmdPal)
+    return WinActive(CmdPalWindow) != 0
 }
 
 WaitForStart(seconds) {
