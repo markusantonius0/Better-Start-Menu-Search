@@ -178,6 +178,12 @@ Yes. Keys are converted with your own keyboard layout, so German, French, and ot
 **Q: I typed in Start but Windows Search kept the text.**
 Command Palette isn't running (PowerToys is closed or Command Palette is turned off), so the script stays out of the way. Start PowerToys and make sure Command Palette is enabled in PowerToys Settings. If Command Palette is running but doesn't open, the script shows a notification and gives your text to Windows Search, so nothing is lost.
 
+**Q: PowerToys runs as administrator. Does this still work?**
+Not while this script runs as a normal user: Windows doesn't let a normal program type into, or bring forward, a program running as administrator. The script notices, shows a notification, and leaves Start alone. Turn off **Always run as administrator** in PowerToys Settings > General, or run the script as administrator too.
+
+**Q: Command Palette opened but I couldn't type in it.**
+Windows sometimes keeps a newly opened window behind the one you were using. The script brings Command Palette to the front; if that fails, it closes Command Palette again and gives your text to Windows Search, so nothing gets stuck on screen. If you see this, update to the latest version. To close a stuck Command Palette yourself, click in it and press `Esc`, or press its hotkey (`Win`+`Alt`+`Space` by default).
+
 **Q: Setup said it did not finish.**
 The details are in `%TEMP%\CmdPalStartSearch-Setup.log`. The most common causes are no internet connection or no `winget`; in that case, install [PowerToys](https://aka.ms/installpowertoys) and [AutoHotkey v2](https://www.autohotkey.com/) yourself, then run **Configure CmdPal Start Search** from the Start menu (or `Setup.bat`).
 

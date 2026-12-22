@@ -96,6 +96,11 @@ AssertEq(ParseCmdPalHotkey('{"Hotkey": {"ctrl": true, "code": 0}}'), "", "hotkey
 AssertEq(ParseCmdPalHotkey('{"Theme": 1}'), "", "no Hotkey setting")
 AssertEq(ParseCmdPalHotkey('not json'), "", "unreadable settings")
 
+elev := IsProcessElevated(ProcessExist())
+AssertEq(elev = 0 || elev = 1, true, "elevation check works on this script's own process (" elev ", admin=" A_IsAdmin ")")
+AssertEq(IsProcessElevated(0x7FFFFFF0), false, "elevation check of a process that doesn't exist")
+AssertEq(CmdPalElevated, false, "no elevation warning without Command Palette")
+
 ; --- Hotkey registration ----------------------------------------------------------
 HotIfWinActive "ahk_group StartMenu"
 AssertEq(MissingHotkeys(["^v"]), "", "Ctrl+V registered for Start")

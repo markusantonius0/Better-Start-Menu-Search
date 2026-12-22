@@ -52,6 +52,7 @@ global CmdPalHotkey := "!#{Space}"
 global CmdPalSettingsStamp := ""
 global CmdPalRunning := false
 global UserSuspended := false
+global CmdPalElevated := false  ; Command Palette runs as administrator and this script doesn't
 
 ; Typing capture
 global Capture := ""         ; InputHook holding typing while Start is open
@@ -106,6 +107,23 @@ ToggleSuspend(*) {
     }
 }
 
+; Whether process `pid` runs elevated (as administrator)
+IsProcessElevated(pid) {
+    h := DllCall("OpenProcess", "UInt", 0x1000, "Int", 0, "UInt", pid, "Ptr")  ; PROCESS_QUERY_LIMITED_INFORMATION
+    if !h
+        return false
+    token := 0, elevation := 0, size := 0
+    if !DllCall("advapi32\OpenProcessToken", "Ptr", h, "UInt", 0x8, "Ptr*", &token) {  ; TOKEN_QUERY
+        denied := (A_LastError = 5)   ; a process at a higher integrity level
+        DllCall("CloseHandle", "Ptr", h)
+        return denied
+    }
+    DllCall("advapi32\GetTokenInformation", "Ptr", token, "Int", 20, "UInt*", &elevation, "UInt", 4, "UInt*", &size)  ; TokenElevation
+    DllCall("CloseHandle", "Ptr", token)
+    DllCall("CloseHandle", "Ptr", h)
+    return elevation != 0
+}
+
 IsEnabled() {
     return CmdPalRunning && !UserSuspended
 }
@@ -121,8 +139,19 @@ ApplySuspend() {
 
 ; Runs every 2 seconds: is Command Palette running, and what is its hotkey?
 UpdateCmdPalState() {
-    global CmdPalRunning, CmdPalHotkey, CmdPalSettingsStamp
-    running := ProcessExist(CmdPalExe) != 0
+    global CmdPalRunning, CmdPalHotkey, CmdPalSettingsStamp, CmdPalElevated
+    pid := ProcessExist(CmdPalExe)
+    ; When PowerToys runs as administrator, so does Command Palette, and
+    ; Windows doesn't let this script type into it or bring it to the front.
+    ; Stay out of the way then (Start works as usual) and say why, once.
+    elevated := pid && !A_IsAdmin && IsProcessElevated(pid)
+    if (elevated != CmdPalElevated) {
+        CmdPalElevated := elevated
+        Debug("state: Command Palette " (elevated ? "runs as administrator; handoff off" : "no longer runs as administrator"))
+        if elevated
+            TrayTip "PowerToys runs as administrator, so typing in Start can't go to Command Palette. Turn off 'Always run as administrator' in PowerToys settings (General), or run this script as administrator.", "PowerToys Start Search", "Iconi"
+    }
+    running := pid != 0 && !elevated
     if (running != CmdPalRunning)
         Debug("state: Command Palette " (running ? "running" : "not running"))
     CmdPalRunning := running
