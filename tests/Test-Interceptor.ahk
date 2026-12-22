@@ -173,7 +173,12 @@ AssertNoThrow(WatchStartClick, "click watch runs without Command Palette")
 AssertEq(StartClickOn, false, "the mouse is left alone while Command Palette is not in front")
 AssertEq(IsClickOnStartButton(), false, "clicks are not taken while Command Palette is not in front")
 AssertNoThrow(FindStartButtons, "Start button lookup runs")
-AssertEq(StartButtonRects.Length >= 1, true, "Start button found (" StartButtonRects.Length ")")
+for r in StartButtonRects
+    Log("INFO  Start button at " r.l "," r.t "-" r.r "," r.b " (" r.from ")")
+if (StartButtonError != "")
+    Log("INFO  " StartButtonError)
+AssertEq(StartButtonRects.Length >= 1, true, "Start button found")
+AssertEq(WindowBelowPalette() != 0, true, "a window to give the focus to")
 
 ; --- Done -------------------------------------------------------------------------
 Log("")

@@ -261,9 +261,10 @@ function Assert-Uninstalled([string]$Dir, [switch]$AllowEmptyFolder) {
 
 # -- Typing tests -----------------------------------------------------------------
 
-function Invoke-Handoff([string]$Suite, [switch]$InfoOnly) {
+function Invoke-Handoff([string]$Suite, [switch]$InfoOnly, [switch]$Again) {
     Close-PopupWindows
-    $ahk = (Get-Interceptor | Select-Object -First 1).ExecutablePath
+    $interceptor = Get-Interceptor | Select-Object -First 1
+    $ahk = $interceptor.ExecutablePath
     if (-not $ahk) { Fail "no interceptor running, cannot run typing suite '$Suite'"; return }
     $out = Join-Path $Artifacts "typing-$Suite-$(Get-Date -Format HHmmss).txt"
     $debugStart = if (Test-Path $DebugLog) { (Get-Content $DebugLog).Count } else { 0 }
@@ -283,12 +284,24 @@ function Invoke-Handoff([string]$Suite, [switch]$InfoOnly) {
         # Raw end of the file and the interceptor processes, to tell a log that
         # stopped being written from an interceptor that stopped
         $fi = Get-Item $DebugLog
-        $bytes = [IO.File]::ReadAllBytes($DebugLog)
+        # The running interceptor has the file open for writing
+        $fs = [IO.File]::Open($DebugLog, 'Open', 'Read', 'ReadWrite')
+        $ms = [IO.MemoryStream]::new(); $fs.CopyTo($ms); $fs.Dispose()
+        $bytes = $ms.ToArray()
         $tail = [Text.Encoding]::UTF8.GetString($bytes, [Math]::Max(0, $bytes.Length - 300), [Math]::Min(300, $bytes.Length))
         Write-Host "  debug log: $($fi.Length) bytes, $(@(Get-Content $DebugLog).Count) lines, last written $($fi.LastWriteTime.ToString('HH:mm:ss.fff'))"
         Write-Host "  debug log tail (escaped): $(($tail -replace "`r", '\r' -replace "`n", '\n' -replace '[\x00-\x08\x0B\x0C\x0E-\x1F]', '<ctl>'))"
         Get-CimInstance Win32_Process -Filter "Name LIKE 'AutoHotkey%.exe'" |
             ForEach-Object { Write-Host "  process: $($_.ProcessId) started $($_.CreationDate.ToString('HH:mm:ss')) $($_.CommandLine)" }
+    }
+    # On the slow ARM64 runner Windows can run the Startup folder minutes after
+    # sign-in. Its shortcut then replaces the running interceptor in the middle
+    # of a case. That happens once, so run the suite again.
+    $now = Get-Interceptor | Select-Object -First 1
+    if ($p.ExitCode -ne 0 -and -not $Again -and $now -and $now.ProcessId -ne $interceptor.ProcessId) {
+        Info "the interceptor was replaced during the suite (process $($interceptor.ProcessId) -> $($now.ProcessId)); running it again"
+        Invoke-Handoff $Suite -InfoOnly:$InfoOnly -Again
+        return
     }
     if ($InfoOnly) { Info "typing suite '$Suite' exit code $($p.ExitCode) (not checked)" }
     else { Check ($p.ExitCode -eq 0) "typing suite '$Suite'" }

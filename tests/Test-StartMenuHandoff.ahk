@@ -264,9 +264,11 @@ StartButtonPosition() {
         . "if(-not $b){$b=$t.FindFirst('Descendants',(New-Object System.Windows.Automation.PropertyCondition($p[0],$p[1])))}};"
         . "$r=$b.Current.BoundingRectangle;"
         . "[IO.File]::WriteAllText('" file "',('{0} {1}' -f [int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2)))"
+        . ";[IO.File]::AppendAllText('" file "',(' '+$b.Current.AutomationId+'|'+$b.Current.Name+'|'+$b.Current.ClassName+'|'+$b.Current.FrameworkId))"
     try RunWait 'powershell.exe -NoProfile -NonInteractive -Command "' ps '"', , "Hide"
     try {
         parts := StrSplit(FileRead(file), " ")
+        Log("      Start button (AutomationId|Name|Class|Framework): " FileRead(file))
         return {x: Integer(parts[1]), y: Integer(parts[2])}
     }
     return 0

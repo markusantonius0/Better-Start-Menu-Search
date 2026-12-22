@@ -65,6 +65,7 @@ global HandoffStarted := 0   ; A_TickCount when the current handoff began
 ; Clicking the Start button while Command Palette is open
 global StartClickOn := false     ; whether the click hotkey is on
 global StartButtonRects := []    ; {l, t, r, b} of the Start button on each taskbar
+global StartButtonError := ""    ; why UI Automation didn't find it (for the debug log)
 
 ; Optional diagnostics: set the environment variable CMDPAL_STARTSEARCH_DEBUG=1
 ; to log key events to %TEMP%\CmdPalStartSearch-debug.log
@@ -311,6 +312,8 @@ StartCapture() {
 ; only then; the rest of the time the mouse isn't hooked at all.
 WatchStartClick() {
     global StartClickOn
+    if HandoffActive     ; don't touch the hooks while typing is being held
+        return
     wanted := IsEnabled() && IsPaletteActive()
     if (wanted != StartClickOn) {
         StartClickOn := wanted
@@ -354,9 +357,27 @@ IsClickOnStartButton(*) {
 
 OnStartClick(*) {
     Debug("click: Start button while Command Palette is open; closing it")
-    SummonCmdPal()   ; its hotkey closes it when it is in front
+    ; It closes itself when it loses the focus: give that to the window below
+    ; it, or to the taskbar if there is none
+    try WinActivate WindowBelowPalette()
     if !WinWaitNotActive(CmdPalWindow, , 0.7)
-        Send "{Escape}"
+        SummonCmdPal()   ; its hotkey closes it too
+}
+
+; The topmost ordinary window that isn't Command Palette's, else the taskbar
+WindowBelowPalette() {
+    for hwnd in WinGetList() {   ; visible windows, topmost first
+        try {
+            if (WinGetProcessName(hwnd) = CmdPalExe || WinGetTitle(hwnd) = "" || WinGetMinMax(hwnd) = -1)
+                continue
+            if (WinGetExStyle(hwnd) & 0x08000088)   ; NOACTIVATE | TOOLWINDOW | TOPMOST
+                continue
+            if (WinGetClass(hwnd) ~= "^(Progman|WorkerW|Shell_TrayWnd|Shell_SecondaryTrayWnd)$" || IsCloaked(hwnd))
+                continue
+            return hwnd
+        }
+    }
+    return WinExist("ahk_class Shell_TrayWnd")
 }
 
 ; Find the Start button on every taskbar. Windows 11 draws the taskbar itself,
@@ -375,14 +396,19 @@ FindStartButtons() {
         }
     RestorePixels(old)
     StartButtonRects := rects
+    static last := ""
+    found := ""
     for r in rects
-        Debug("click: Start button at " r.l "," r.t "-" r.r "," r.b)
-    if !rects.Length
-        Debug("click: Start button not found")
+        found .= " " r.l "," r.t "-" r.r "," r.b " (" r.from ")"
+    if (found != last || found = "")
+        Debug("click: Start button" (found = "" ? " not found" : " at" found) (StartButtonError = "" ? "" : "; " StartButtonError))
+    last := found
 }
 
 StartButtonFromUIA(taskbar) {
+    global StartButtonError
     static uia := "", condition := ""
+    StartButtonError := ""
     if (A_PtrSize != 8)
         return 0
     try {
@@ -400,12 +426,16 @@ StartButtonFromUIA(taskbar) {
         ComCall(6, uia, "Ptr", taskbar, "Ptr*", &root := 0)                   ; ElementFromHandle
         root := ComValue(13, root)
         ComCall(5, root, "Int", 4, "Ptr", condition, "Ptr*", &button := 0)    ; FindFirst in descendants
-        if !button
+        if !button {
+            StartButtonError := "UI Automation: no StartButton in the taskbar"
             return 0
+        }
         button := ComValue(13, button)
         rect := Buffer(16, 0)
         ComCall(43, button, "Ptr", rect)                                      ; CurrentBoundingRectangle
-        return RectFrom(rect)
+        return RectFrom(rect, "UI Automation")
+    } catch as e {
+        StartButtonError := "UI Automation: " e.Message " (line " e.Line ")"
     }
     return 0
 }
@@ -416,11 +446,11 @@ StartButtonFromWindow(taskbar) {
         return 0
     rect := Buffer(16, 0)
     DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", rect)
-    return RectFrom(rect)
+    return RectFrom(rect, "window")
 }
 
-RectFrom(rect) {
-    r := {l: NumGet(rect, 0, "Int"), t: NumGet(rect, 4, "Int"), r: NumGet(rect, 8, "Int"), b: NumGet(rect, 12, "Int")}
+RectFrom(rect, from) {
+    r := {l: NumGet(rect, 0, "Int"), t: NumGet(rect, 4, "Int"), r: NumGet(rect, 8, "Int"), b: NumGet(rect, 12, "Int"), from: from}
     return (r.r > r.l && r.b > r.t) ? r : 0
 }
 
@@ -532,8 +562,11 @@ Handoff() {
             ready := WaitForCmdPalReady(2)   ; still starting up
         if (!ready && (hwnd := CmdPalShown())) {
             Debug("handoff: Command Palette is open but not in front; activating it")
-            try WinActivate hwnd
-            ready := WaitForCmdPalReady(1)
+            Loop 3 {   ; Windows can refuse while Start is still closing
+                try WinActivate hwnd
+                if (ready := WaitForCmdPalReady(0.5))
+                    break
+            }
         }
         Debug("handoff: sent " CmdPalHotkey ", Command Palette " (ready ? "ready" : "did not open") " (active=" ActiveProcessName() ")")
         if !ready {
@@ -630,9 +663,7 @@ ModifiersOtherThanShiftDown() {
 ; (DWM), which WinExist doesn't see.
 CmdPalShown() {
     for hwnd in WinGetList(CmdPalWindow) {
-        cloaked := 0
-        try DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4)  ; DWMWA_CLOAKED
-        if cloaked
+        if IsCloaked(hwnd)
             continue
         try {
             if (WinGetMinMax(hwnd) = -1)
@@ -643,6 +674,12 @@ CmdPalShown() {
         }
     }
     return 0
+}
+
+IsCloaked(hwnd) {
+    cloaked := 0
+    try DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4)  ; DWMWA_CLOAKED
+    return cloaked != 0
 }
 
 ; Wait for the Command Palette window to become active. Returns true if it did.
