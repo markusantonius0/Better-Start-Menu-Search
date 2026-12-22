@@ -67,8 +67,20 @@ global HandoffStarted := 0   ; A_TickCount when the current handoff began
 global DebugLogFile := EnvGet("CMDPAL_STARTSEARCH_DEBUG") ? A_Temp "\CmdPalStartSearch-debug.log" : ""
 
 Debug(msg) {
-    if (DebugLogFile != "")
-        try FileAppend A_TickCount " " msg "`n", DebugLogFile, "UTF-8"
+    ; One handle kept open: opening and closing the file for every line let
+    ; something else (an antivirus scan, on a test machine) hold it up, and
+    ; the handoff stalled on a log line.
+    static file := ""
+    if (DebugLogFile = "")
+        return
+    try {
+        if !IsObject(file)
+            file := FileOpen(DebugLogFile, "a", "UTF-8")
+        file.Write(A_TickCount " " msg "`n")
+        file.Read(0)   ; flush
+    } catch {
+        file := ""
+    }
 }
 
 ActiveProcessName() {

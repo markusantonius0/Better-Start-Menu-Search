@@ -28,7 +28,7 @@ global CmdPal := "ahk_exe Microsoft.CmdPal.UI.exe"
 ; The ARM64 runner image keeps popping up a WSL console window and Windows'
 ; full-screen privacy settings page, which take the focus; keep closing them
 ClosePopups() {
-    for exe in ["wsl.exe", "wslhost.exe", "UserOOBEBroker.exe", "WWAHost.exe"]
+    for exe in ["wsl.exe", "wslhost.exe", "UserOOBEBroker.exe", "WWAHost.exe", "SystemPropertiesPerformance.exe"]
         while ProcessExist(exe)
             ProcessClose exe
 }
