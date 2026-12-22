@@ -295,7 +295,12 @@ if (-not (Test-Path $ahkScript)) {
 
 # /ErrorStdOut prints errors to the console instead of a message box, which
 # would otherwise block a silent (WinGet / installer) run forever.
-$validateProc = Start-Process -FilePath $ahkExe -ArgumentList "/ErrorStdOut /Validate `"$ahkScript`"" -PassThru -Wait -NoNewWindow
+# Not Start-Process: when the process ends very quickly, Windows PowerShell 5.1
+# can lose its exit code, and setup then stopped as if validation had failed.
+$validateInfo = New-Object System.Diagnostics.ProcessStartInfo $ahkExe, "/ErrorStdOut /Validate `"$ahkScript`""
+$validateInfo.UseShellExecute = $false
+$validateProc = [System.Diagnostics.Process]::Start($validateInfo)
+$validateProc.WaitForExit()
 if ($validateProc.ExitCode -ne 0) {
     Write-Error "AHK script validation failed (exit code $($validateProc.ExitCode))."
 }

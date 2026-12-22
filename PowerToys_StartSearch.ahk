@@ -561,7 +561,7 @@ BeginHandoff(reason) {
 
 ; Close Start, open Command Palette, and send everything typed into it.
 Handoff() {
-    global HandoffActive, LastActivity
+    global HandoffActive, SentText
     try {
         ; 1. Close Start / Windows Search; Command Palette can't take the focus
         ;    while Start has it. Wait (up to a second) for modifier keys to be
@@ -586,45 +586,25 @@ Handoff() {
         ; 2. Open Command Palette and wait for its search box
         ready := OpenCmdPal()
         Debug("handoff: sent " CmdPalHotkey ", Command Palette " (ready ? "ready" : "did not open") " (active=" ActiveProcessName() ")")
-        if !ready {
-            ; Command Palette did not open (for example, its hotkey changed in
-            ; the last two seconds). Give the text to Windows Search instead.
-            TrayTip "Command Palette did not open, so your search went to Windows Search.", "PowerToys Start Search", "Iconi"
-            Debug("handoff: foreground=" DescribeWindow(DllCall("GetForegroundWindow", "Ptr")) "; Command Palette=" DescribeWindow(CmdPalShown()))
-            ; Don't leave a Command Palette that opened without the keyboard
-            ; focus floating on screen: it couldn't be typed in, and it only
-            ; closes itself when it loses the focus it never had. Its hotkey
-            ; hides it.
-            if CmdPalShown() {
-                Debug("handoff: hiding Command Palette, which is open without the focus")
-                SummonCmdPal()
-                Sleep 200
-            }
-            if !WinActive("ahk_group StartMenu") {
-                Send "{LWin}"
-                WaitForStart(2)
-            }
-            Sleep 150
-        }
+        if !ready
+            FallBackToSearch()
 
         ; 3. Send what was typed, and keep holding and sending until the typing
         ;    pauses (or an end key such as Enter is pressed)
-        if (PrefixKeys != "")
-            Send PrefixKeys
-        started := A_TickCount
-        seen := ""
-        Loop {
-            text := Capture.Input
-            if (text != seen) {
-                seen := text
-                LastActivity := A_TickCount
-            }
-            SyncText(text)
-            if !Capture.InProgress
+        Loop 3 {
+            if (PrefixKeys != "")
+                Send PrefixKeys
+            SendWhileTyping()
+            ; Command Palette can still hide itself now, with the text in it.
+            ; Open it again and start over, before Enter is sent to it.
+            if (!ready || CmdPalShown())
                 break
-            if (A_TickCount - LastActivity >= 300 || A_TickCount - started >= 10000)
-                break
-            Sleep 25
+            Debug("handoff: Command Palette hid itself after the text was sent")
+            SentText := ""
+            if (ready := OpenCmdPal())
+                Send "^{vk41}{Backspace}"   ; it may have kept the text: Ctrl+A, Backspace
+            else
+                FallBackToSearch()
         }
     } finally {
         ; Stop holding keys and send the rest. Critical, so nothing typed now
@@ -642,6 +622,52 @@ Handoff() {
         Critical "Off"
         WatchStart()    ; Start may be in front again (Windows Search fallback)
     }
+}
+
+; Send the held text, and more of it as it is typed, until nothing new came for
+; 300 ms or the capture ended
+SendWhileTyping() {
+    global LastActivity
+    started := A_TickCount
+    seen := ""
+    Loop {
+        text := Capture.Input
+        if (text != seen) {
+            seen := text
+            LastActivity := A_TickCount
+        }
+        SyncText(text)
+        if !Capture.InProgress
+            break
+        if (A_TickCount - LastActivity >= 300 || A_TickCount - started >= 10000)
+            break
+        Sleep 25
+    }
+    if !Capture.InProgress
+        Sleep 100   ; give Command Palette time to react before the end key
+}
+
+; Command Palette can't be used: hide it if it is on screen, and open Windows
+; Search so the text can go there.
+FallBackToSearch() {
+    ; Command Palette did not open (for example, its hotkey changed in
+    ; the last two seconds). Give the text to Windows Search instead.
+    TrayTip "Command Palette did not open, so your search went to Windows Search.", "PowerToys Start Search", "Iconi"
+    Debug("handoff: foreground=" DescribeWindow(DllCall("GetForegroundWindow", "Ptr")) "; Command Palette=" DescribeWindow(CmdPalShown()))
+    ; Don't leave a Command Palette that opened without the keyboard
+    ; focus floating on screen: it couldn't be typed in, and it only
+    ; closes itself when it loses the focus it never had. Its hotkey
+    ; hides it.
+    if CmdPalShown() {
+        Debug("handoff: hiding Command Palette, which is open without the focus")
+        SummonCmdPal()
+        Sleep 200
+    }
+    if !WinActive("ahk_group StartMenu") {
+        Send "{LWin}"
+        WaitForStart(2)
+    }
+    Sleep 150
 }
 
 ; Open Command Palette and wait until it is in front. Returns true if it is.
