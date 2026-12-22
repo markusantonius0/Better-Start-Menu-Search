@@ -177,6 +177,19 @@ for r in StartButtonRects
     Log("INFO  Start button at " r.l "," r.t "-" r.r "," r.b " (" r.from ")")
 if (StartButtonError != "")
     Log("INFO  " StartButtonError)
+Log("INFO  AutoHotkey " A_AhkVersion ", " A_PtrSize * 8 "-bit, " A_OSVersion)
+for hidden in [false, true] {
+    DetectHiddenWindows hidden
+    for hwnd in WinGetList("ahk_class Shell_TrayWnd") {
+        r := Buffer(16, 0), DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", r)
+        Log("INFO  taskbar (hidden=" hidden ") " hwnd " visible=" DllCall("IsWindowVisible", "Ptr", hwnd) " cloaked=" IsCloaked(hwnd)
+            " rect=" NumGet(r, 0, "Int") "," NumGet(r, 4, "Int") "," NumGet(r, 8, "Int") "," NumGet(r, 12, "Int")
+            " start window=" DllCall("FindWindowEx", "Ptr", hwnd, "Ptr", 0, "Str", "Start", "Ptr", 0, "Ptr"))
+        u := StartButtonFromUIA(hwnd)
+        Log("INFO  UI Automation: " (u ? u.l "," u.t "-" u.r "," u.b : "nothing; " StartButtonError))
+    }
+}
+DetectHiddenWindows false
 AssertEq(StartButtonRects.Length >= 1, true, "Start button found")
 AssertEq(WindowBelowPalette() != 0, true, "a window to give the focus to")
 

@@ -88,6 +88,14 @@ Debug(msg) {
     }
 }
 
+; For the debug log
+DescribeWindow(hwnd) {
+    info := hwnd
+    try info .= " " WinGetClass(hwnd) " [" WinGetTitle(hwnd) "]"
+    try info .= " " WinGetProcessName(hwnd) " style=" Format("{:#x}/{:#x}", WinGetStyle(hwnd), WinGetExStyle(hwnd))
+    return info
+}
+
 ActiveProcessName() {
     try return WinGetProcessName("A")
     return "-"
@@ -433,7 +441,9 @@ StartButtonFromUIA(taskbar) {
         button := ComValue(13, button)
         rect := Buffer(16, 0)
         ComCall(43, button, "Ptr", rect)                                      ; CurrentBoundingRectangle
-        return RectFrom(rect, "UI Automation")
+        if !(r := RectFrom(rect, "UI Automation"))
+            StartButtonError := "UI Automation: StartButton has an empty rectangle"
+        return r
     } catch as e {
         StartButtonError := "UI Automation: " e.Message " (line " e.Line ")"
     }
@@ -573,6 +583,7 @@ Handoff() {
             ; Command Palette did not open (for example, its hotkey changed in
             ; the last two seconds). Give the text to Windows Search instead.
             TrayTip "Command Palette did not open, so your search went to Windows Search.", "PowerToys Start Search", "Iconi"
+            Debug("handoff: foreground=" DescribeWindow(DllCall("GetForegroundWindow", "Ptr")) "; Command Palette=" DescribeWindow(CmdPalShown()))
             ; Don't leave a Command Palette that opened without the keyboard
             ; focus floating on screen: it couldn't be typed in, and it only
             ; closes itself when it loses the focus it never had. Its hotkey
