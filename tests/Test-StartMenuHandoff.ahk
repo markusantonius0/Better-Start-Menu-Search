@@ -114,6 +114,10 @@ RunCase(keys, expected, desc, klid, capsLock := false) {
     if !WinWaitActive(CmdPal, , 6)
         return CaseFail(desc, "Command Palette did not become active (active: " ActiveProcess() ")")
     Sleep 1200
+    ; A hidden (cloaked) Command Palette can still be the active window and
+    ; take the text, but the user doesn't see it
+    if !PaletteVisible()
+        return CaseFail(desc, "Command Palette has the focus but isn't on screen")
 
     got := ReadSearchText()
     if (got == expected)
@@ -233,6 +237,14 @@ ClickCases() {
     CloseAll()
 }
 
+PaletteVisible() {
+    if !(hwnd := WinActive(CmdPal))
+        return false
+    cloaked := 0
+    DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4)   ; DWMWA_CLOAKED
+    return !cloaked
+}
+
 OpenPalette(text) {
     CloseAll()
     if !OpenStart()
@@ -242,7 +254,7 @@ OpenPalette(text) {
     if !WinWaitActive(CmdPal, , 6)
         return false
     Sleep 1200
-    if WinActive(CmdPal)
+    if PaletteVisible()
         return true
     Log("NOTE  Command Palette opened and then closed by itself")
     return false
@@ -262,8 +274,7 @@ StartButtonPosition() {
     try FileDelete file
     ps := "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;"
         . "$A=[System.Windows.Automation.AutomationElement];"
-        . "$c=New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty,'Shell_TrayWnd');"
-        . "$t=$A::RootElement.FindFirst('Children',$c);"
+        . "$t=$A::FromHandle([IntPtr]" DllCall("FindWindow", "Str", "Shell_TrayWnd", "Ptr", 0, "Ptr") ");"
         . "$b=$null;foreach($p in @(@($A::AutomationIdProperty,'StartButton'),@($A::NameProperty,'Start'))){"
         . "if(-not $b){$b=$t.FindFirst('Descendants',(New-Object System.Windows.Automation.PropertyCondition($p[0],$p[1])))}};"
         . "$r=$b.Current.BoundingRectangle;"

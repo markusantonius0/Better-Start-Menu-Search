@@ -663,7 +663,8 @@ OpenCmdPal() {
             try WinActivate hwnd
             if WaitForCmdPalReady(0.5)
                 return true
-        } else if seen {
+        } else if (seen || WinActive(CmdPalWindow)) {
+            seen := true
             Debug("handoff: Command Palette was open and is hidden now; pressing its hotkey again")
             SummonCmdPal()
             if WaitForCmdPalReady(1)
@@ -741,8 +742,9 @@ WaitForCmdPalReady(seconds) {
     ; Give the WinUI3 XAML tree time to render and focus the search box
     ; (slower machines, e.g. ARM64 running x64 AutoHotkey, need the margin)
     Sleep 250
-    ; It can hide itself again meanwhile (see OpenCmdPal)
-    return WinActive(CmdPalWindow) != 0
+    ; It can hide itself again meanwhile (see OpenCmdPal). WinActive alone
+    ; doesn't tell: it is also true for the hidden (cloaked) window.
+    return WinActive(CmdPalWindow) && CmdPalShown()
 }
 
 WaitForStart(seconds) {
