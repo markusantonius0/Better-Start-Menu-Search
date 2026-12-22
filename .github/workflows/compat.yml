@@ -11,9 +11,15 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      scenarios:
+        description: 'Only these, as JSON: [{"os":"windows-11-arm","scenario":"fresh"}] (empty = all)'
+        required: false
+        default: ''
 
+# A new push cancels the previous push's run; manual runs are left alone
 concurrency:
-  group: compat-${{ github.ref }}
+  group: compat-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'push' }}
   cancel-in-progress: true
 
 jobs:
@@ -50,19 +56,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Windows 11-style shell (Server 2025), x64
-          - { os: windows-2025, scenario: fresh }
-          # Windows 10-style shell (Server 2022, build 20348), x64
-          - { os: windows-2022, scenario: fresh }
-          # Windows 11 on ARM64 (x64 AutoHotkey under emulation)
-          - { os: windows-11-arm, scenario: fresh }
-          - { os: windows-2025, scenario: existing-prereqs }
-          - { os: windows-2025, scenario: custom-hotkey }
-          - { os: windows-2025, scenario: manual-unicode-path }
-          - { os: windows-2025, scenario: upgrade }
-          - { os: windows-2025, scenario: cmdpal-not-running }
-          - { os: windows-2025, scenario: no-winget }
+        # windows-2025:   Windows 11-style shell (Server 2025), x64
+        # windows-2022:   Windows 10-style shell (Server 2022, build 20348), x64
+        # windows-11-arm: Windows 11 on ARM64 (x64 AutoHotkey under emulation)
+        include: >-
+          ${{ fromJSON(inputs.scenarios || '[
+          {"os":"windows-2025","scenario":"fresh"},
+          {"os":"windows-2022","scenario":"fresh"},
+          {"os":"windows-11-arm","scenario":"fresh"},
+          {"os":"windows-2025","scenario":"existing-prereqs"},
+          {"os":"windows-2025","scenario":"custom-hotkey"},
+          {"os":"windows-2025","scenario":"manual-unicode-path"},
+          {"os":"windows-2025","scenario":"upgrade"},
+          {"os":"windows-2025","scenario":"cmdpal-not-running"},
+          {"os":"windows-2025","scenario":"no-winget"}
+          ]') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

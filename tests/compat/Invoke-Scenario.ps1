@@ -108,6 +108,12 @@ function Get-Interceptor {
         Where-Object { $_.CommandLine -like '*PowerToys_StartSearch.ahk*' })
 }
 
+# Explorer (the taskbar and desktop): process ids and start times
+function Get-Shell {
+    (Get-CimInstance Win32_Process -Filter "Name = 'explorer.exe'" -ErrorAction SilentlyContinue | Sort-Object CreationDate |
+        ForEach-Object { "$($_.ProcessId) $($_.CreationDate.ToString('HH:mm:ss'))" }) -join ', '
+}
+
 function Get-PowerToysExe {
     $running = Get-Process PowerToys -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($running -and $running.Path) { return $running.Path }
@@ -264,6 +270,7 @@ function Assert-Uninstalled([string]$Dir, [switch]$AllowEmptyFolder) {
 function Invoke-Handoff([string]$Suite, [switch]$InfoOnly, [switch]$Again) {
     Close-PopupWindows
     $interceptor = Get-Interceptor | Select-Object -First 1
+    $shell = Get-Shell
     $ahk = $interceptor.ExecutablePath
     if (-not $ahk) { Fail "no interceptor running, cannot run typing suite '$Suite'"; return }
     $out = Join-Path $Artifacts "typing-$Suite-$(Get-Date -Format HHmmss).txt"
@@ -298,6 +305,12 @@ function Invoke-Handoff([string]$Suite, [switch]$InfoOnly, [switch]$Again) {
     # sign-in. Its shortcut then replaces the running interceptor in the middle
     # of a case. That happens once, so run the suite again.
     $now = Get-Interceptor | Select-Object -First 1
+    $shellAfter = Get-Shell
+    if ($shellAfter -ne $shell) { Info "Explorer changed during the suite: [$shell] -> [$shellAfter]" }
+    if ($p.ExitCode -ne 0) {
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1002; StartTime = (Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue |
+            Select-Object -First 6 | ForEach-Object { Info "crash log $($_.TimeCreated.ToString('HH:mm:ss')): $((($_.Message -split "`r?`n")[0..3]) -join ' | ')" }
+    }
     if ($p.ExitCode -ne 0 -and -not $Again -and $now -and $now.ProcessId -ne $interceptor.ProcessId) {
         Info "the interceptor was replaced during the suite (process $($interceptor.ProcessId) -> $($now.ProcessId)); running it again"
         Invoke-Handoff $Suite -InfoOnly:$InfoOnly -Again

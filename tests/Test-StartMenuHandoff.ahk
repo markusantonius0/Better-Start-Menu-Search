@@ -269,7 +269,7 @@ StartButtonPosition() {
         . "$r=$b.Current.BoundingRectangle;"
         . "[IO.File]::WriteAllText('" file "',('{0} {1}' -f [int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2)))"
         . ";[IO.File]::AppendAllText('" file "',(' '+$b.Current.AutomationId+'|'+$b.Current.Name+'|'+$b.Current.ClassName+'|'+$b.Current.FrameworkId))"
-    Loop 5 {   ; the taskbar doesn't always answer the first time
+    Loop 20 {  ; the taskbar can take a while after Explorer restarted
         try FileDelete file
         try RunWait 'powershell.exe -NoProfile -NonInteractive -Command "' ps '"', , "Hide"
         try {
