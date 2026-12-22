@@ -62,6 +62,12 @@ global SentText := ""        ; typed text already sent to Command Palette
 global LastActivity := 0     ; A_TickCount of the last change in the typed text
 global HandoffStarted := 0   ; A_TickCount when the current handoff began
 
+; Clicking the Start button while Command Palette is open
+global StartClickOn := false     ; whether the click hotkey is on
+global StartButtonRects := []    ; {l, t, r, b} of the Start button on each taskbar
+global StartButtonsFor := ""     ; where the taskbars were when they were looked up
+global StartButtonError := ""    ; why UI Automation didn't find it (for the debug log)
+
 ; Optional diagnostics: set the environment variable CMDPAL_STARTSEARCH_DEBUG=1
 ; to log key events to %TEMP%\CmdPalStartSearch-debug.log
 global DebugLogFile := EnvGet("CMDPAL_STARTSEARCH_DEBUG") ? A_Temp "\CmdPalStartSearch-debug.log" : ""
@@ -81,6 +87,14 @@ Debug(msg) {
     } catch {
         file := ""
     }
+}
+
+; For the debug log
+DescribeWindow(hwnd) {
+    info := hwnd
+    try info .= " " WinGetClass(hwnd) " [" WinGetTitle(hwnd) "]"
+    try info .= " " WinGetProcessName(hwnd) " style=" Format("{:#x}/{:#x}", WinGetStyle(hwnd), WinGetExStyle(hwnd))
+    return info
 }
 
 ActiveProcessName() {
@@ -252,6 +266,7 @@ JsonTopLevelObject(json, name) {
 WatchStart(*) {
     global HandoffActive
     Critical "On"
+    WatchStartClick()
     if HandoffActive {
         ; Safety net: a handoff takes at most about 20 seconds. If one never
         ; finished, stop holding the keyboard so typing works again.
@@ -295,6 +310,198 @@ StartCapture() {
     ih.Start()
     Capture := ih
     Debug("capture: started in " ActiveProcessName())
+}
+
+; --- Clicking Start while Command Palette is open ------------------------------------
+
+; With Windows Search open, clicking the Start button closes it. With Command
+; Palette open, the click would close it (it loses the focus) and then open
+; Start. So while Command Palette is on screen, a click on the Start button is
+; kept from the taskbar and closes Command Palette instead. The hotkey is on
+; only then; the rest of the time the mouse isn't hooked at all.
+WatchStartClick() {
+    global StartClickOn
+    if HandoffActive     ; don't touch the hooks while typing is being held
+        return
+    wanted := IsEnabled() && PaletteOnScreen() != 0
+    if (wanted != StartClickOn) {
+        StartClickOn := wanted
+        HotIf IsClickOnStartButton
+        Hotkey "*LButton", wanted ? "On" : "Off"
+        HotIf
+        Debug("click: watching " (wanted ? "on" : "off"))
+        if wanted
+            SetTimer FindStartButtons, -1
+    } else if (wanted && TaskbarPositions() != StartButtonsFor) {
+        ; An auto-hidden taskbar slid in, or a monitor changed. (Only then: a
+        ; lookup takes a while, and a click during one may not be caught.)
+        SetTimer FindStartButtons, -1
+    }
+}
+
+TaskbarPositions() {
+    positions := ""
+    rect := Buffer(16, 0)
+    for taskbar in Taskbars() {
+        DllCall("GetWindowRect", "Ptr", taskbar, "Ptr", rect)
+        Loop 4
+            positions .= NumGet(rect, (A_Index - 1) * 4, "Int") ","
+    }
+    return positions
+}
+
+; Command Palette's search window if it is on screen, else 0. (Whether it has
+; the focus doesn't matter: right after opening, Windows can take a moment to
+; give it the focus. Its settings window doesn't count: that is an ordinary
+; window, and clicking Start there should open Start.)
+PaletteOnScreen() {
+    for hwnd in WinGetList(CmdPalWindow)
+        try if ((WinGetExStyle(hwnd) & 0x88) && !IsCloaked(hwnd))   ; WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+            return hwnd
+    return 0
+}
+
+; Hotkey criterion, so it must be quick: compares with positions found before
+IsClickOnStartButton(*) {
+    if HandoffActive
+        return false
+    old := UsePhysicalPixels()
+    pt := Buffer(8, 0)
+    DllCall("GetCursorPos", "Ptr", pt)
+    RestorePixels(old)
+    x := NumGet(pt, 0, "Int"), y := NumGet(pt, 4, "Int")
+    for r in StartButtonRects
+        if (x >= r.l && x < r.r && y >= r.t && y < r.b)
+            return PaletteOnScreen() != 0
+    return false
+}
+
+OnStartClick(*) {
+    Debug("click: Start button while Command Palette is open; closing it")
+    ; It closes itself when it loses the focus: give that to the window below
+    ; it, or to the taskbar if there is none
+    try WinActivate WindowBelowPalette()
+    deadline := A_TickCount + 700
+    while (PaletteOnScreen() && A_TickCount < deadline)
+        Sleep 20
+    if PaletteOnScreen() {
+        Debug("click: still open; closing it with its hotkey")
+        SummonCmdPal()
+    }
+}
+
+; The topmost ordinary window that isn't Command Palette's, else the taskbar
+WindowBelowPalette() {
+    for hwnd in WinGetList() {   ; visible windows, topmost first
+        try {
+            if (WinGetProcessName(hwnd) = CmdPalExe || WinGetTitle(hwnd) = "" || WinGetMinMax(hwnd) = -1)
+                continue
+            if (WinGetExStyle(hwnd) & 0x08000088)   ; NOACTIVATE | TOOLWINDOW | TOPMOST
+                continue
+            if (WinGetClass(hwnd) ~= "^(Progman|WorkerW|Shell_TrayWnd|Shell_SecondaryTrayWnd)$" || IsCloaked(hwnd))
+                continue
+            return hwnd
+        }
+    }
+    return DllCall("FindWindow", "Str", "Shell_TrayWnd", "Ptr", 0, "Ptr")
+}
+
+; Find the Start button on every taskbar. Windows 11 draws the taskbar itself,
+; so ask UI Automation; Windows 10's is a window of its own.
+FindStartButtons() {
+    global StartButtonRects, StartButtonsFor
+    started := A_TickCount
+    StartButtonsFor := TaskbarPositions()
+    rects := []
+    old := UsePhysicalPixels()
+    for taskbar in Taskbars() {
+        r := StartButtonFromUIA(taskbar)
+        if !r
+            r := StartButtonFromWindow(taskbar)
+        if r
+            rects.Push(r)
+    }
+    RestorePixels(old)
+    StartButtonRects := rects
+    found := ""
+    for r in rects
+        found .= " " r.l "," r.t "-" r.r "," r.b " (" r.from ")"
+    Debug("click: Start button" (found = "" ? " not found" : " at" found) (StartButtonError = "" ? "" : "; " StartButtonError)
+        " (lookup took " (A_TickCount - started) " ms)")
+}
+
+; Every monitor's taskbar. (FindWindowEx, because some Windows 11 builds leave
+; the taskbar out of the window list that WinGetList and WinExist go through.)
+Taskbars() {
+    found := []
+    for class in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
+        hwnd := 0
+        while (hwnd := DllCall("FindWindowEx", "Ptr", 0, "Ptr", hwnd, "Str", class, "Ptr", 0, "Ptr"))
+            found.Push(hwnd)
+    }
+    return found
+}
+
+StartButtonFromUIA(taskbar) {
+    global StartButtonError
+    static uia := "", condition := ""
+    StartButtonError := ""
+    if (A_PtrSize != 8)
+        return 0
+    try {
+        if !uia
+            uia := ComObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", "{30cbe57d-d9d0-452a-ab13-7ac5ac4825ee}")
+        if !condition {
+            ; AutomationId (30011) = "StartButton", as a VT_BSTR VARIANT
+            id := DllCall("oleaut32\SysAllocString", "Str", "StartButton", "Ptr")
+            value := Buffer(24, 0)
+            NumPut("UShort", 8, value, 0), NumPut("Ptr", id, value, 8)
+            ComCall(23, uia, "Int", 30011, "Ptr", value, "Ptr*", &c := 0)    ; CreatePropertyCondition
+            DllCall("oleaut32\SysFreeString", "Ptr", id)
+            condition := ComValue(13, c)
+        }
+        ComCall(6, uia, "Ptr", taskbar, "Ptr*", &root := 0)                   ; ElementFromHandle
+        root := ComValue(13, root)
+        ComCall(5, root, "Int", 4, "Ptr", condition, "Ptr*", &button := 0)    ; FindFirst in descendants
+        if !button {
+            StartButtonError := "UI Automation: no StartButton in the taskbar"
+            return 0
+        }
+        button := ComValue(13, button)
+        rect := Buffer(16, 0)
+        ComCall(43, button, "Ptr", rect)                                      ; CurrentBoundingRectangle
+        if !(r := RectFrom(rect, "UI Automation"))
+            StartButtonError := "UI Automation: StartButton has an empty rectangle"
+        return r
+    } catch as e {
+        StartButtonError := "UI Automation: " e.Message " (line " e.Line ")"
+    }
+    return 0
+}
+
+StartButtonFromWindow(taskbar) {
+    hwnd := DllCall("FindWindowEx", "Ptr", taskbar, "Ptr", 0, "Str", "Start", "Ptr", 0, "Ptr")
+    if (!hwnd || !DllCall("IsWindowVisible", "Ptr", hwnd))
+        return 0
+    rect := Buffer(16, 0)
+    DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", rect)
+    return RectFrom(rect, "window")
+}
+
+RectFrom(rect, from) {
+    r := {l: NumGet(rect, 0, "Int"), t: NumGet(rect, 4, "Int"), r: NumGet(rect, 8, "Int"), b: NumGet(rect, 12, "Int"), from: from}
+    return (r.r > r.l && r.b > r.t) ? r : 0
+}
+
+; Work in real screen pixels, so monitors with different scaling line up
+UsePhysicalPixels() {
+    try return DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")   ; PER_MONITOR_AWARE_V2
+    return 0
+}
+
+RestorePixels(old) {
+    if old
+        try DllCall("SetThreadDpiAwarenessContext", "Ptr", old, "Ptr")
 }
 
 ; --- Handoff ---------------------------------------------------------------------
@@ -354,7 +561,7 @@ BeginHandoff(reason) {
 
 ; Close Start, open Command Palette, and send everything typed into it.
 Handoff() {
-    global HandoffActive, LastActivity
+    global HandoffActive, SentText
     try {
         ; 1. Close Start / Windows Search; Command Palette can't take the focus
         ;    while Start has it. Wait (up to a second) for modifier keys to be
@@ -376,66 +583,28 @@ Handoff() {
         Debug("handoff: Escape sent (text so far [" Capture.Input "])")
         Sleep 50
 
-        ; 2. Open Command Palette and wait for its search box. Its hotkey
-        ;    toggles it, so if it was already open in the background the first
-        ;    press hides it: then press again. (Only then: on a slow machine
-        ;    a second press could hide a Command Palette that is still opening.)
-        ;    If it opens but Windows keeps it behind other windows (focus
-        ;    rules right after Start closes), bring it to the front.
-        wasOpen := CmdPalShown()
-        SummonCmdPal()
-        ready := WaitForCmdPalReady(1)
-        if (!ready && wasOpen && !CmdPalShown()) {
-            Debug("handoff: Command Palette was open in the background and got hidden; pressing its hotkey again")
-            SummonCmdPal()
-            ready := WaitForCmdPalReady(1)
-        }
-        if (!ready && !CmdPalShown())
-            ready := WaitForCmdPalReady(2)   ; still starting up
-        if (!ready && (hwnd := CmdPalShown())) {
-            Debug("handoff: Command Palette is open but not in front; activating it")
-            try WinActivate hwnd
-            ready := WaitForCmdPalReady(1)
-        }
+        ; 2. Open Command Palette and wait for its search box
+        ready := OpenCmdPal()
         Debug("handoff: sent " CmdPalHotkey ", Command Palette " (ready ? "ready" : "did not open") " (active=" ActiveProcessName() ")")
-        if !ready {
-            ; Command Palette did not open (for example, its hotkey changed in
-            ; the last two seconds). Give the text to Windows Search instead.
-            TrayTip "Command Palette did not open, so your search went to Windows Search.", "PowerToys Start Search", "Iconi"
-            ; Don't leave a Command Palette that opened without the keyboard
-            ; focus floating on screen: it couldn't be typed in, and it only
-            ; closes itself when it loses the focus it never had. Its hotkey
-            ; hides it.
-            if CmdPalShown() {
-                Debug("handoff: hiding Command Palette, which is open without the focus")
-                SummonCmdPal()
-                Sleep 200
-            }
-            if !WinActive("ahk_group StartMenu") {
-                Send "{LWin}"
-                WaitForStart(2)
-            }
-            Sleep 150
-        }
+        if !ready
+            FallBackToSearch()
 
         ; 3. Send what was typed, and keep holding and sending until the typing
         ;    pauses (or an end key such as Enter is pressed)
-        if (PrefixKeys != "")
-            Send PrefixKeys
-        started := A_TickCount
-        seen := ""
-        Loop {
-            text := Capture.Input
-            if (text != seen) {
-                seen := text
-                LastActivity := A_TickCount
-            }
-            SyncText(text)
-            if !Capture.InProgress
+        Loop 3 {
+            if (PrefixKeys != "")
+                Send PrefixKeys
+            SendWhileTyping()
+            ; Command Palette can still hide itself now, with the text in it.
+            ; Open it again and start over, before Enter is sent to it.
+            if (!ready || CmdPalShown())
                 break
-            if (A_TickCount - LastActivity >= 300 || A_TickCount - started >= 10000)
-                break
-            Sleep 25
+            Debug("handoff: Command Palette hid itself after the text was sent")
+            SentText := ""
+            if (ready := OpenCmdPal())
+                Send "^{vk41}{Backspace}"   ; it may have kept the text: Ctrl+A, Backspace
+            else
+                FallBackToSearch()
         }
     } finally {
         ; Stop holding keys and send the rest. Critical, so nothing typed now
@@ -453,6 +622,87 @@ Handoff() {
         Critical "Off"
         WatchStart()    ; Start may be in front again (Windows Search fallback)
     }
+}
+
+; Send the held text, and more of it as it is typed, until nothing new came for
+; 300 ms or the capture ended
+SendWhileTyping() {
+    global LastActivity
+    started := A_TickCount
+    seen := ""
+    Loop {
+        text := Capture.Input
+        if (text != seen) {
+            seen := text
+            LastActivity := A_TickCount
+        }
+        SyncText(text)
+        if !Capture.InProgress
+            break
+        if (A_TickCount - LastActivity >= 300 || A_TickCount - started >= 10000)
+            break
+        Sleep 25
+    }
+    if !Capture.InProgress
+        Sleep 100   ; give Command Palette time to react before the end key
+}
+
+; Command Palette can't be used: hide it if it is on screen, and open Windows
+; Search so the text can go there.
+FallBackToSearch() {
+    ; Command Palette did not open (for example, its hotkey changed in
+    ; the last two seconds). Give the text to Windows Search instead.
+    TrayTip "Command Palette did not open, so your search went to Windows Search.", "PowerToys Start Search", "Iconi"
+    Debug("handoff: foreground=" DescribeWindow(DllCall("GetForegroundWindow", "Ptr")) "; Command Palette=" DescribeWindow(CmdPalShown()))
+    ; Don't leave a Command Palette that opened without the keyboard
+    ; focus floating on screen: it couldn't be typed in, and it only
+    ; closes itself when it loses the focus it never had. Its hotkey
+    ; hides it.
+    if CmdPalShown() {
+        Debug("handoff: hiding Command Palette, which is open without the focus")
+        SummonCmdPal()
+        Sleep 200
+    }
+    if !WinActive("ahk_group StartMenu") {
+        Send "{LWin}"
+        WaitForStart(2)
+    }
+    Sleep 150
+}
+
+; Open Command Palette and wait until it is in front. Returns true if it is.
+; Its hotkey toggles it, so it is pressed again only when Command Palette was
+; on screen before and now isn't: a second press could hide one that is still
+; opening on a slow machine. Two things can go wrong right after Start closes:
+; - Windows keeps it behind other windows (focus rules): bring it to the front.
+; - It gets the focus, loses it for a moment, and hides itself. It can then
+;   even still be the foreground window, only invisible: open it again.
+OpenCmdPal() {
+    seen := CmdPalShown() != 0
+    SummonCmdPal()
+    if WaitForCmdPalReady(1)
+        return true
+    Loop 5 {
+        if (hwnd := CmdPalShown()) {
+            seen := true
+            Debug("handoff: Command Palette is open but not in front; activating it")
+            try WinActivate hwnd
+            if WaitForCmdPalReady(0.5)
+                return true
+        } else if (seen || WinActive(CmdPalWindow)) {
+            seen := true
+            Debug("handoff: Command Palette was open and is hidden now; pressing its hotkey again")
+            SummonCmdPal()
+            if WaitForCmdPalReady(1)
+                return true
+        } else {
+            if (A_Index > 1)
+                return false
+            if WaitForCmdPalReady(2)     ; still starting up
+                return true
+        }
+    }
+    return false
 }
 
 ; Bring Command Palette's text up to date with `current`: Backspace for
@@ -492,9 +742,7 @@ ModifiersOtherThanShiftDown() {
 ; (DWM), which WinExist doesn't see.
 CmdPalShown() {
     for hwnd in WinGetList(CmdPalWindow) {
-        cloaked := 0
-        try DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4)  ; DWMWA_CLOAKED
-        if cloaked
+        if IsCloaked(hwnd)
             continue
         try {
             if (WinGetMinMax(hwnd) = -1)
@@ -507,6 +755,12 @@ CmdPalShown() {
     return 0
 }
 
+IsCloaked(hwnd) {
+    cloaked := 0
+    try DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4)  ; DWMWA_CLOAKED
+    return cloaked != 0
+}
+
 ; Wait for the Command Palette window to become active. Returns true if it did.
 WaitForCmdPalReady(seconds) {
     if !WinWaitActive(CmdPalWindow, , seconds)
@@ -514,7 +768,9 @@ WaitForCmdPalReady(seconds) {
     ; Give the WinUI3 XAML tree time to render and focus the search box
     ; (slower machines, e.g. ARM64 running x64 AutoHotkey, need the margin)
     Sleep 250
-    return true
+    ; It can hide itself again meanwhile (see OpenCmdPal). WinActive alone
+    ; doesn't tell: it is also true for the hidden (cloaked) window.
+    return WinActive(CmdPalWindow) && CmdPalShown()
 }
 
 WaitForStart(seconds) {
@@ -539,6 +795,13 @@ Hotkey "#q", SummonCmdPal
 HotIfWinActive "ahk_group StartMenu"
 Hotkey "^v", OnPaste
 HotIfWinActive
+
+; Clicking Start while Command Palette is open closes it (WatchStartClick
+; turns this on while Command Palette is on screen)
+HotIf IsClickOnStartButton
+Hotkey "*LButton", OnStartClick, "Off"
+HotIf
+SetTimer FindStartButtons, -1   ; the first lookup is slow; later ones aren't
 
 UpdateCmdPalState()
 SetTimer UpdateCmdPalState, 2000

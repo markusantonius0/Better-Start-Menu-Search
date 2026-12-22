@@ -108,6 +108,12 @@ function Get-Interceptor {
         Where-Object { $_.CommandLine -like '*PowerToys_StartSearch.ahk*' })
 }
 
+# Explorer (the taskbar and desktop): process ids and start times
+function Get-Shell {
+    (Get-CimInstance Win32_Process -Filter "Name = 'explorer.exe'" -ErrorAction SilentlyContinue | Sort-Object CreationDate |
+        ForEach-Object { "$($_.ProcessId) $($_.CreationDate.ToString('HH:mm:ss'))" }) -join ', '
+}
+
 function Get-PowerToysExe {
     $running = Get-Process PowerToys -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($running -and $running.Path) { return $running.Path }
@@ -243,7 +249,15 @@ function Assert-Installed([string]$Dir) {
     foreach ($p in $procs) { Info "interceptor: $($p.CommandLine)" }
 
     Check ($null -ne (Get-Process PowerToys -ErrorAction SilentlyContinue)) 'PowerToys is running'
-    Check (Wait-Until { Get-Process Microsoft.CmdPal.UI -ErrorAction SilentlyContinue } 120) 'Command Palette is running'
+    $cmdPalUp = Wait-Until { Get-Process Microsoft.CmdPal.UI -ErrorAction SilentlyContinue } 120
+    Check $cmdPalUp 'Command Palette is running'
+    if (Test-Path $SetupLog) {
+        if (-not $cmdPalUp) { Get-Content $SetupLog -Tail 60 | ForEach-Object { Info "setup log: $_" } }
+        elseif (Select-String -Path $SetupLog -Pattern 'Restarting PowerToys|not running anymore' -Quiet) { Info 'setup had to start or restart PowerToys at the end' }
+    }
+    if (-not $cmdPalUp) {
+        Info "Command Palette package: $((powershell.exe -NoProfile -Command "Get-AppxPackage *CommandPalette* | ForEach-Object { `$_.PackageFullName + ' ' + `$_.Status }") -join '; ')"
+    }
 }
 
 function Assert-Uninstalled([string]$Dir, [switch]$AllowEmptyFolder) {
@@ -261,9 +275,11 @@ function Assert-Uninstalled([string]$Dir, [switch]$AllowEmptyFolder) {
 
 # -- Typing tests -----------------------------------------------------------------
 
-function Invoke-Handoff([string]$Suite, [switch]$InfoOnly) {
+function Invoke-Handoff([string]$Suite, [switch]$InfoOnly, [switch]$Again) {
     Close-PopupWindows
-    $ahk = (Get-Interceptor | Select-Object -First 1).ExecutablePath
+    $interceptor = Get-Interceptor | Select-Object -First 1
+    $shell = Get-Shell
+    $ahk = $interceptor.ExecutablePath
     if (-not $ahk) { Fail "no interceptor running, cannot run typing suite '$Suite'"; return }
     $out = Join-Path $Artifacts "typing-$Suite-$(Get-Date -Format HHmmss).txt"
     $debugStart = if (Test-Path $DebugLog) { (Get-Content $DebugLog).Count } else { 0 }
@@ -283,12 +299,30 @@ function Invoke-Handoff([string]$Suite, [switch]$InfoOnly) {
         # Raw end of the file and the interceptor processes, to tell a log that
         # stopped being written from an interceptor that stopped
         $fi = Get-Item $DebugLog
-        $bytes = [IO.File]::ReadAllBytes($DebugLog)
+        # The running interceptor has the file open for writing
+        $fs = [IO.File]::Open($DebugLog, 'Open', 'Read', 'ReadWrite')
+        $ms = [IO.MemoryStream]::new(); $fs.CopyTo($ms); $fs.Dispose()
+        $bytes = $ms.ToArray()
         $tail = [Text.Encoding]::UTF8.GetString($bytes, [Math]::Max(0, $bytes.Length - 300), [Math]::Min(300, $bytes.Length))
         Write-Host "  debug log: $($fi.Length) bytes, $(@(Get-Content $DebugLog).Count) lines, last written $($fi.LastWriteTime.ToString('HH:mm:ss.fff'))"
         Write-Host "  debug log tail (escaped): $(($tail -replace "`r", '\r' -replace "`n", '\n' -replace '[\x00-\x08\x0B\x0C\x0E-\x1F]', '<ctl>'))"
         Get-CimInstance Win32_Process -Filter "Name LIKE 'AutoHotkey%.exe'" |
             ForEach-Object { Write-Host "  process: $($_.ProcessId) started $($_.CreationDate.ToString('HH:mm:ss')) $($_.CommandLine)" }
+    }
+    # On the slow ARM64 runner Windows can run the Startup folder minutes after
+    # sign-in. Its shortcut then replaces the running interceptor in the middle
+    # of a case. That happens once, so run the suite again.
+    $now = Get-Interceptor | Select-Object -First 1
+    $shellAfter = Get-Shell
+    if ($shellAfter -ne $shell) { Info "Explorer changed during the suite: [$shell] -> [$shellAfter]" }
+    if ($p.ExitCode -ne 0) {
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1002; StartTime = (Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue |
+            Select-Object -First 6 | ForEach-Object { Info "crash log $($_.TimeCreated.ToString('HH:mm:ss')): $((($_.Message -split "`r?`n")[0..3]) -join ' | ')" }
+    }
+    if ($p.ExitCode -ne 0 -and -not $Again -and $now -and $now.ProcessId -ne $interceptor.ProcessId) {
+        Info "the interceptor was replaced during the suite (process $($interceptor.ProcessId) -> $($now.ProcessId)); running it again"
+        Invoke-Handoff $Suite -InfoOnly:$InfoOnly -Again
+        return
     }
     if ($InfoOnly) { Info "typing suite '$Suite' exit code $($p.ExitCode) (not checked)" }
     else { Check ($p.ExitCode -eq 0) "typing suite '$Suite'" }
@@ -350,6 +384,9 @@ try {
 
             Step 'Typing in Start: US English layout'
             Invoke-Handoff 'us'
+
+            Step 'Clicking the Start button while Command Palette is open'
+            Invoke-Handoff 'click'
 
             Step 'Typing in Start: German and French layouts'
             Add-TestKeyboardLayouts
@@ -439,6 +476,7 @@ try {
             Step 'The new hotkey works right away, without re-running setup'
             Start-Sleep -Seconds 3
             Invoke-Handoff 'us'
+            Invoke-Handoff 'click'
 
             Step 'Re-run setup with Setup.bat (the Start menu "Configure" route)'
             Check ((Invoke-Bat (Join-Path $AppDir 'Setup.bat') 'setup-bat') -eq 0) 'Setup.bat exit code 0'

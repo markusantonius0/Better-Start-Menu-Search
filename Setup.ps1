@@ -295,7 +295,12 @@ if (-not (Test-Path $ahkScript)) {
 
 # /ErrorStdOut prints errors to the console instead of a message box, which
 # would otherwise block a silent (WinGet / installer) run forever.
-$validateProc = Start-Process -FilePath $ahkExe -ArgumentList "/ErrorStdOut /Validate `"$ahkScript`"" -PassThru -Wait -NoNewWindow
+# Not Start-Process: when the process ends very quickly, Windows PowerShell 5.1
+# can lose its exit code, and setup then stopped as if validation had failed.
+$validateInfo = New-Object System.Diagnostics.ProcessStartInfo $ahkExe, "/ErrorStdOut /Validate `"$ahkScript`""
+$validateInfo.UseShellExecute = $false
+$validateProc = [System.Diagnostics.Process]::Start($validateInfo)
+$validateProc.WaitForExit()
 if ($validateProc.ExitCode -ne 0) {
     Write-Error "AHK script validation failed (exit code $($validateProc.ExitCode))."
 }
@@ -391,6 +396,41 @@ if (-not $SkipLaunch) {
     } else {
         Write-Warn "Process started but may have exited. Check the system tray."
     }
+}
+
+# The PowerToys process seen right after installing it can belong to its
+# installer and exit again, so make sure that it is still running now.
+if ($ptExe -and -not (Get-Process PowerToys -ErrorAction SilentlyContinue)) {
+    Write-Step "Starting PowerToys (it is not running anymore)"
+    Start-Process $ptExe -WorkingDirectory (Split-Path $ptExe)
+    Write-OK "PowerToys started"
+}
+
+# PowerToys installs and starts Command Palette itself the first time it runs.
+# Once in a while that doesn't happen, and then nothing here would work until
+# PowerToys is restarted. So wait for it, and restart PowerToys once if needed.
+function Wait-CmdPal {
+    param([int]$Seconds)
+    for ($i = 0; $i -lt $Seconds; $i++) {
+        if (Get-Process Microsoft.CmdPal.UI -ErrorAction SilentlyContinue) { return $true }
+        Start-Sleep -Seconds 1
+    }
+    return $false
+}
+
+Write-Step "Waiting for Command Palette to start"
+$cmdPalRunning = Wait-CmdPal 45
+if (-not $cmdPalRunning -and $ptExe) {
+    Write-Warn "Command Palette did not start. Restarting PowerToys..."
+    Get-Process PowerToys -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    Start-Process $ptExe -WorkingDirectory (Split-Path $ptExe)
+    $cmdPalRunning = Wait-CmdPal 45
+}
+if ($cmdPalRunning) {
+    Write-OK "Command Palette is running"
+} else {
+    Write-Warn "Command Palette is not running. Open PowerToys Settings > Command Palette and make sure it is turned on, or restart Windows."
 }
 
 # -- Done --------------------------------------------------------------------

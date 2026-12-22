@@ -168,6 +168,20 @@ AssertNoThrow(WatchStart, "watchdog runs")
 AssertEq(HandoffActive, false, "watchdog ends a handoff stuck for 30s")
 AssertEq(Capture.InProgress, 0, "watchdog stops holding the keyboard")
 
+; --- Clicking Start while Command Palette is open -------------------------------------
+AssertNoThrow(WatchStartClick, "click watch runs without Command Palette")
+AssertEq(StartClickOn, false, "the mouse is left alone while Command Palette is not open")
+AssertEq(IsClickOnStartButton(), false, "clicks are not taken while Command Palette is not open")
+AssertNoThrow(FindStartButtons, "Start button lookup runs")
+for r in StartButtonRects
+    Log("INFO  Start button at " r.l "," r.t "-" r.r "," r.b " (" r.from ")")
+if (StartButtonError != "")
+    Log("INFO  " StartButtonError)
+Log("INFO  AutoHotkey " A_AhkVersion ", " A_PtrSize * 8 "-bit, " A_OSVersion)
+Log("INFO  " Taskbars().Length " taskbar(s), " WinGetList("ahk_class Shell_TrayWnd").Length " in the window list")
+AssertEq(StartButtonRects.Length >= 1, true, "Start button found")
+AssertEq(WindowBelowPalette() != 0, true, "a window to give the focus to")
+
 ; --- Done -------------------------------------------------------------------------
 Log("")
 Log(TestCount - TestFailures " passed, " TestFailures " failed")
