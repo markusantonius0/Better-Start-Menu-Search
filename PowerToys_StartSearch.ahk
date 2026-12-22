@@ -62,6 +62,10 @@ global SentText := ""        ; typed text already sent to Command Palette
 global LastActivity := 0     ; A_TickCount of the last change in the typed text
 global HandoffStarted := 0   ; A_TickCount when the current handoff began
 
+; Clicking the Start button while Command Palette is open
+global StartClickOn := false     ; whether the click hotkey is on
+global StartButtonRects := []    ; {l, t, r, b} of the Start button on each taskbar
+
 ; Optional diagnostics: set the environment variable CMDPAL_STARTSEARCH_DEBUG=1
 ; to log key events to %TEMP%\CmdPalStartSearch-debug.log
 global DebugLogFile := EnvGet("CMDPAL_STARTSEARCH_DEBUG") ? A_Temp "\CmdPalStartSearch-debug.log" : ""
@@ -252,6 +256,7 @@ JsonTopLevelObject(json, name) {
 WatchStart(*) {
     global HandoffActive
     Critical "On"
+    WatchStartClick()
     if HandoffActive {
         ; Safety net: a handoff takes at most about 20 seconds. If one never
         ; finished, stop holding the keyboard so typing works again.
@@ -295,6 +300,139 @@ StartCapture() {
     ih.Start()
     Capture := ih
     Debug("capture: started in " ActiveProcessName())
+}
+
+; --- Clicking Start while Command Palette is open ------------------------------------
+
+; With Windows Search open, clicking the Start button closes it. With Command
+; Palette open, the click would close it (it loses the focus) and then open
+; Start. So while Command Palette is in front, a click on the Start button is
+; kept from the taskbar and closes Command Palette instead. The hotkey is on
+; only then; the rest of the time the mouse isn't hooked at all.
+WatchStartClick() {
+    global StartClickOn
+    wanted := IsEnabled() && IsPaletteActive()
+    if (wanted != StartClickOn) {
+        StartClickOn := wanted
+        HotIf IsClickOnStartButton
+        Hotkey "*LButton", wanted ? "On" : "Off"
+        HotIf
+        if wanted
+            SetTimer FindStartButtons, -1
+    } else if wanted {
+        ; An auto-hidden taskbar moves: look again while the mouse is on it
+        MouseGetPos , , &hwnd
+        try if (WinGetClass(hwnd) ~= "^Shell_(Secondary)?TrayWnd$")
+            SetTimer FindStartButtons, -1
+    }
+}
+
+; Command Palette's search window is in front (not its settings window, which
+; is an ordinary window: clicking Start there should open Start)
+IsPaletteActive() {
+    try {
+        hwnd := WinActive(CmdPalWindow)
+        return hwnd && (WinGetExStyle(hwnd) & 0x88) != 0   ; WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+    }
+    return false
+}
+
+; Hotkey criterion, so it must be quick: compares with positions found before
+IsClickOnStartButton(*) {
+    if (HandoffActive || !IsPaletteActive())
+        return false
+    old := UsePhysicalPixels()
+    pt := Buffer(8, 0)
+    DllCall("GetCursorPos", "Ptr", pt)
+    RestorePixels(old)
+    x := NumGet(pt, 0, "Int"), y := NumGet(pt, 4, "Int")
+    for r in StartButtonRects
+        if (x >= r.l && x < r.r && y >= r.t && y < r.b)
+            return true
+    return false
+}
+
+OnStartClick(*) {
+    Debug("click: Start button while Command Palette is open; closing it")
+    SummonCmdPal()   ; its hotkey closes it when it is in front
+    if !WinWaitNotActive(CmdPalWindow, , 0.7)
+        Send "{Escape}"
+}
+
+; Find the Start button on every taskbar. Windows 11 draws the taskbar itself,
+; so ask UI Automation; Windows 10's is a window of its own.
+FindStartButtons() {
+    global StartButtonRects
+    rects := []
+    old := UsePhysicalPixels()
+    for class in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
+        for taskbar in WinGetList("ahk_class " class) {
+            r := StartButtonFromUIA(taskbar)
+            if !r
+                r := StartButtonFromWindow(taskbar)
+            if r
+                rects.Push(r)
+        }
+    RestorePixels(old)
+    StartButtonRects := rects
+    for r in rects
+        Debug("click: Start button at " r.l "," r.t "-" r.r "," r.b)
+    if !rects.Length
+        Debug("click: Start button not found")
+}
+
+StartButtonFromUIA(taskbar) {
+    static uia := "", condition := ""
+    if (A_PtrSize != 8)
+        return 0
+    try {
+        if !uia
+            uia := ComObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", "{30cbe57d-d9d0-452a-ab13-7ac5ac4825ee}")
+        if !condition {
+            ; AutomationId (30011) = "StartButton", as a VT_BSTR VARIANT
+            id := DllCall("oleaut32\SysAllocString", "Str", "StartButton", "Ptr")
+            value := Buffer(24, 0)
+            NumPut("UShort", 8, value, 0), NumPut("Ptr", id, value, 8)
+            ComCall(23, uia, "Int", 30011, "Ptr", value, "Ptr*", &c := 0)    ; CreatePropertyCondition
+            DllCall("oleaut32\SysFreeString", "Ptr", id)
+            condition := ComValue(13, c)
+        }
+        ComCall(6, uia, "Ptr", taskbar, "Ptr*", &root := 0)                   ; ElementFromHandle
+        root := ComValue(13, root)
+        ComCall(5, root, "Int", 4, "Ptr", condition, "Ptr*", &button := 0)    ; FindFirst in descendants
+        if !button
+            return 0
+        button := ComValue(13, button)
+        rect := Buffer(16, 0)
+        ComCall(43, button, "Ptr", rect)                                      ; CurrentBoundingRectangle
+        return RectFrom(rect)
+    }
+    return 0
+}
+
+StartButtonFromWindow(taskbar) {
+    hwnd := DllCall("FindWindowEx", "Ptr", taskbar, "Ptr", 0, "Str", "Start", "Ptr", 0, "Ptr")
+    if (!hwnd || !DllCall("IsWindowVisible", "Ptr", hwnd))
+        return 0
+    rect := Buffer(16, 0)
+    DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", rect)
+    return RectFrom(rect)
+}
+
+RectFrom(rect) {
+    r := {l: NumGet(rect, 0, "Int"), t: NumGet(rect, 4, "Int"), r: NumGet(rect, 8, "Int"), b: NumGet(rect, 12, "Int")}
+    return (r.r > r.l && r.b > r.t) ? r : 0
+}
+
+; Work in real screen pixels, so monitors with different scaling line up
+UsePhysicalPixels() {
+    try return DllCall("SetThreadDpiAwarenessContext", "Ptr", -4, "Ptr")   ; PER_MONITOR_AWARE_V2
+    return 0
+}
+
+RestorePixels(old) {
+    if old
+        try DllCall("SetThreadDpiAwarenessContext", "Ptr", old, "Ptr")
 }
 
 ; --- Handoff ---------------------------------------------------------------------
@@ -539,6 +677,12 @@ Hotkey "#q", SummonCmdPal
 HotIfWinActive "ahk_group StartMenu"
 Hotkey "^v", OnPaste
 HotIfWinActive
+
+; Clicking Start while Command Palette is open closes it (WatchStartClick
+; turns this on while Command Palette is in front)
+HotIf IsClickOnStartButton
+Hotkey "*LButton", OnStartClick, "Off"
+HotIf
 
 UpdateCmdPalState()
 SetTimer UpdateCmdPalState, 2000

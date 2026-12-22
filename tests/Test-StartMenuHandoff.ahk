@@ -9,6 +9,7 @@
 ;   us      US English layout (default)
 ;   de      German QWERTZ layout: umlauts, Z position, Shift+7 = /, AltGr+Q = @
 ;   fr      French AZERTY layout: digits need Shift, e-acute and ( are unshifted
+;   click   Clicking the Start button closes Command Palette without opening Start
 ;   native  Command Palette is NOT running: typing must stay in Windows Search
 ;
 ; Keys are sent at SendLevel 1, so the interceptor (a separate AHK process
@@ -78,6 +79,8 @@ Suites := Map(
 suiteName := A_Args.Length ? A_Args[1] : "us"
 if (suiteName = "native") {
     NativeCase()
+} else if (suiteName = "click") {
+    ClickCases()
 } else if Suites.Has(suiteName) {
     suite := Suites[suiteName]
     Log("Suite " suiteName " (keyboard layout " suite.klid ")")
@@ -149,6 +152,124 @@ NativeCase() {
     else
         CaseFail(desc, "Windows Search box contained " Quote(got) ", expected [calc]")
     CloseAll()
+}
+
+; Clicking the Start button
+ClickCases() {
+    CoordMode "Mouse", "Screen"
+    SwitchLayoutOnTaskbar("00000409")
+    if !(pos := StartButtonPosition())
+        return CaseFail("clicking Start", "could not find the Start button")
+    Log("      Start button at " pos.x "," pos.y)
+
+    ; Without Command Palette, the click must work as always
+    desc := "Start button opens Start when Command Palette is closed"
+    CloseAll()
+    ClosePopups()
+    ClickAt(pos)
+    if !WaitStart(5)
+        CaseFail(desc, "Start did not open" StartDiagnostics())
+    else
+        Log("PASS  " desc)
+
+    Loop 2 {
+        desc := "Start button closes Command Palette (round " A_Index ")"
+        if !OpenPalette("calc")
+            return CaseFail(desc, "Command Palette did not open (active: " ActiveProcess() ")")
+        ClickAt(pos)
+        t0 := A_TickCount, opened := false
+        while (A_TickCount - t0 < 2500) {
+            if IsStartActive()
+                opened := true
+            Sleep 20
+        }
+        if opened
+            CaseFail(desc, "Start opened")
+        else if WinActive(CmdPal)
+            CaseFail(desc, "Command Palette is still open")
+        else
+            Log("PASS  " desc)
+    }
+
+    desc := "Start button opens Start again afterwards"
+    ClickAt(pos)
+    if !WaitStart(5)
+        CaseFail(desc, "Start did not open" StartDiagnostics())
+    else
+        Log("PASS  " desc)
+
+    desc := "clicking inside Command Palette still works"
+    if !OpenPalette("calc")
+        return CaseFail(desc, "Command Palette did not open (active: " ActiveProcess() ")")
+    WinGetPos &x, &y, &w, , CmdPal
+    ClickAt({x: x + w // 3, y: y + 30})
+    Sleep 500
+    if !WinActive(CmdPal)
+        return CaseFail(desc, "Command Palette closed (active: " ActiveProcess() ")")
+    got := ReadSearchText()
+    if (got == "calc")
+        Log("PASS  " desc)
+    else
+        CaseFail(desc, "search box contained " Quote(got) ", expected [calc]")
+
+    ; Its settings window is an ordinary window: Start must open from there
+    desc := "Start button opens Start from Command Palette's settings"
+    Send "^,"
+    Sleep 4000
+    for hwnd in WinGetList(CmdPal)
+        try Log("INFO  window " Quote(WinGetTitle(hwnd)) " exstyle=" Format("{:#x}", WinGetExStyle(hwnd)) (WinActive(hwnd) ? " active" : ""))
+    if !(WinActive(CmdPal) && InStr(WinGetTitle("A"), "Settings")) {
+        Log("INFO  settings window did not open; not checked")
+    } else {
+        settings := WinExist("A")
+        ClickAt(pos)
+        if !WaitStart(5)
+            CaseFail(desc, "Start did not open (active: " ActiveProcess() ")")
+        else
+            Log("PASS  " desc)
+        try WinClose settings
+    }
+    CloseAll()
+}
+
+OpenPalette(text) {
+    CloseAll()
+    if !OpenStart()
+        return false
+    Sleep 600
+    SendEvent "{Raw}" text
+    if !WinWaitActive(CmdPal, , 6)
+        return false
+    Sleep 1200
+    return true
+}
+
+ClickAt(pos) {
+    MouseMove pos.x, pos.y, 5
+    Sleep 200
+    SendEvent "{LButton down}"
+    Sleep 60
+    SendEvent "{LButton up}"
+}
+
+; Center of the Start button, found independently of the interceptor
+StartButtonPosition() {
+    file := A_Temp "\start-button.txt"
+    try FileDelete file
+    ps := "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;"
+        . "$A=[System.Windows.Automation.AutomationElement];"
+        . "$c=New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty,'Shell_TrayWnd');"
+        . "$t=$A::RootElement.FindFirst('Children',$c);"
+        . "$b=$null;foreach($p in @(@($A::AutomationIdProperty,'StartButton'),@($A::NameProperty,'Start'))){"
+        . "if(-not $b){$b=$t.FindFirst('Descendants',(New-Object System.Windows.Automation.PropertyCondition($p[0],$p[1])))}};"
+        . "$r=$b.Current.BoundingRectangle;"
+        . "[IO.File]::WriteAllText('" file "',('{0} {1}' -f [int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2)))"
+    try RunWait 'powershell.exe -NoProfile -NonInteractive -Command "' ps '"', , "Hide"
+    try {
+        parts := StrSplit(FileRead(file), " ")
+        return {x: Integer(parts[1]), y: Integer(parts[2])}
+    }
+    return 0
 }
 
 CaseFail(desc, why) {

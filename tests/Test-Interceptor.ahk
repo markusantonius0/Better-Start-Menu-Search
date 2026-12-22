@@ -168,6 +168,13 @@ AssertNoThrow(WatchStart, "watchdog runs")
 AssertEq(HandoffActive, false, "watchdog ends a handoff stuck for 30s")
 AssertEq(Capture.InProgress, 0, "watchdog stops holding the keyboard")
 
+; --- Clicking Start while Command Palette is open -------------------------------------
+AssertNoThrow(WatchStartClick, "click watch runs without Command Palette")
+AssertEq(StartClickOn, false, "the mouse is left alone while Command Palette is not in front")
+AssertEq(IsClickOnStartButton(), false, "clicks are not taken while Command Palette is not in front")
+AssertNoThrow(FindStartButtons, "Start button lookup runs")
+AssertEq(StartButtonRects.Length >= 1, true, "Start button found (" StartButtonRects.Length ")")
+
 ; --- Done -------------------------------------------------------------------------
 Log("")
 Log(TestCount - TestFailures " passed, " TestFailures " failed")

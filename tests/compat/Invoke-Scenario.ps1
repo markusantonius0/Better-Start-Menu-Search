@@ -351,6 +351,9 @@ try {
             Step 'Typing in Start: US English layout'
             Invoke-Handoff 'us'
 
+            Step 'Clicking the Start button while Command Palette is open'
+            Invoke-Handoff 'click'
+
             Step 'Typing in Start: German and French layouts'
             Add-TestKeyboardLayouts
             Invoke-Handoff 'de'
@@ -439,6 +442,7 @@ try {
             Step 'The new hotkey works right away, without re-running setup'
             Start-Sleep -Seconds 3
             Invoke-Handoff 'us'
+            Invoke-Handoff 'click'
 
             Step 'Re-run setup with Setup.bat (the Start menu "Configure" route)'
             Check ((Invoke-Bat (Join-Path $AppDir 'Setup.bat') 'setup-bat') -eq 0) 'Setup.bat exit code 0'
