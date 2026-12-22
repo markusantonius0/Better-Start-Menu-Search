@@ -1,6 +1,6 @@
 # CmdPal Start Search
 
-**Replace Windows Start Menu search with [PowerToys Command Palette](https://learn.microsoft.com/windows/powertoys/command-palette)** — seamlessly, with zero system modifications.
+**Replace Windows Start Menu search with [PowerToys Command Palette](https://learn.microsoft.com/windows/powertoys/command-palette/overview)** — seamlessly, with zero system modifications.
 
 ![Windows 11](https://img.shields.io/badge/Windows%2011-0078D4?logo=windows11&logoColor=white)
 ![PowerToys](https://img.shields.io/badge/PowerToys-Required-blue)
@@ -22,29 +22,42 @@ Press the **Windows key** to open the Start Menu like normal. The moment you **s
 
 ## Quick Start
 
-### WinGet (after package publication)
-The installer is being prepared for publication to the WinGet community repository. Once the manifest is accepted, install it with:
+### Option A: Download the installer (recommended)
+
+1. Open the [latest release](https://github.com/markusantonius0/Better-Start-Menu-Search/releases/latest).
+2. Under **Assets**, download `BetterStartMenuSearch-Setup-<version>.exe`.
+3. Run it. No administrator rights are needed.
+
+The installer isn't code-signed, so Windows may show "Windows protected your PC". If it does, choose **More info** > **Run anyway**.
+
+### Option B: PowerShell
+
+This needs [Git](https://git-scm.com/install/windows).
+
+```powershell
+# Clone the repo
+git clone https://github.com/markusantonius0/Better-Start-Menu-Search.git
+cd Better-Start-Menu-Search
+
+# Run setup (installs prerequisites if needed)
+powershell -ExecutionPolicy Bypass -File Setup.ps1
+```
+
+**Keep the folder afterwards.** The script runs from it, so put it somewhere permanent before running setup. If you move it later, run setup again from the new location.
+
+Instead of the last command, you can double-click **`Setup.bat`** in the folder.
+
+### WinGet (not available yet)
+
+The package has been submitted to the WinGet community repository and is waiting for approval. **This command doesn't work until it is approved:**
 
 ```powershell
 winget install --id MarkusAntonius0.BetterStartMenuSearch --exact
 ```
 
-Until then, use one of the manual installation options below.
+### What setup does
 
-### Option A: Double-Click (Easiest)
-Download or clone the repository, then simply double-click **`Setup.bat`**.
-
-### Option B: PowerShell
-```powershell
-# Clone the repo
-git clone https://github.com/YOUR_USERNAME/cmdpal-start-search.git
-cd cmdpal-start-search
-
-# Run the installer (installs prerequisites if needed)
-powershell -ExecutionPolicy Bypass -File Setup.ps1
-```
-
-The installer will:
+Every option runs the same setup, which will:
 
 1. ✅ Check for **winget** (Windows Package Manager)
 2. ✅ Install **PowerToys** if missing (via winget)
@@ -57,33 +70,37 @@ The installer will:
 
 ## Uninstall
 
-Double-click **`Uninstall.bat`** or run:
+**If you used the installer:** open Windows **Settings** > **Apps** > **Installed apps** (**Apps & features** on Windows 10) and uninstall **CmdPal Start Search**. This stops the script and removes its startup shortcut and installed files.
+
+**If you used PowerShell or `Setup.bat`:** double-click **`Uninstall.bat`** in the folder you kept, or run this from that folder:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File Uninstall.ps1
 ```
 
-This stops the background script and removes the startup shortcut. PowerToys and AutoHotkey are **not** uninstalled. Run `Setup.ps1` again at any time to re-enable.
+This stops the background script and removes the startup shortcut. You can then delete the folder, or run `Setup.ps1` again to re-enable it.
 
-When installed through WinGet, the package uninstaller stops the integration and removes its startup shortcut and installed files. It does not uninstall PowerToys or AutoHotkey.
+PowerToys and AutoHotkey are **not** uninstalled either way.
 
 ## Building a release installer
 
 The Inno Setup installer installs per-user under `%LOCALAPPDATA%\Programs\CmdPalStartSearch`, then runs `Setup.ps1` to configure and launch the integration. It supports Inno Setup's silent switches used by WinGet (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`). Uninstalling runs `Uninstall.ps1` before removing the installed files. The existing manual setup and uninstall scripts remain available.
 
-To publish a versioned installer, merge the installer changes and push a `vMAJOR.MINOR.PATCH` tag (for example, `v1.0.0`). The release workflow builds and attaches `BetterStartMenuSearch-Setup-MAJOR.MINOR.PATCH.exe` to the GitHub release. For `v1.0.0`, the stable download URL will be:
+To publish a versioned installer, merge the installer changes and push a `vMAJOR.MINOR.PATCH` tag (for example, `v1.0.0`). The release workflow builds and attaches `BetterStartMenuSearch-Setup-MAJOR.MINOR.PATCH.exe` to the GitHub release. For example, the download URL for `v1.0.2` is:
 
-`https://github.com/markusantonius0/Better-Start-Menu-Search/releases/download/v1.0.0/BetterStartMenuSearch-Setup-1.0.0.exe`
+`https://github.com/markusantonius0/Better-Start-Menu-Search/releases/download/v1.0.2/BetterStartMenuSearch-Setup-1.0.2.exe`
 
-To submit to WinGet after publishing a release (for example `v1.0.1`):
+To submit to WinGet after publishing a release (for example `v1.0.2`):
 
 ```powershell
-.\winget\New-WingetManifests.ps1 -Version 1.0.1      # downloads the asset, hashes it, writes manifests
-winget validate --manifest .\winget\manifests\m\MarkusAntonius0\BetterStartMenuSearch\1.0.1
-winget install  --manifest .\winget\manifests\m\MarkusAntonius0\BetterStartMenuSearch\1.0.1   # optional local test
+.\winget\New-WingetManifests.ps1 -Version 1.0.2      # downloads the asset, hashes it, writes manifests
+winget validate --manifest .\winget\manifests\m\MarkusAntonius0\BetterStartMenuSearch\1.0.2
+winget install  --manifest .\winget\manifests\m\MarkusAntonius0\BetterStartMenuSearch\1.0.2   # optional local test
 ```
 
-Copy that `manifests\m\MarkusAntonius0\BetterStartMenuSearch\1.0.1` folder to the same path in your fork of `microsoft/winget-pkgs` and open a pull request. The generated manifests include the schema headers winget-pkgs requires, declare PowerToys and AutoHotkey as dependencies, and set the installer's ProductCode. CI builds the installer, validates these manifests, and runs a full silent install → Start Menu typing test → uninstall on every push.
+Testing with `winget install --manifest` first needs `winget settings --enable LocalManifestFiles`, run once as administrator.
+
+Copy that `manifests\m\MarkusAntonius0\BetterStartMenuSearch\1.0.2` folder to the same path in your fork of `microsoft/winget-pkgs` and open a pull request. The generated manifests include the schema headers winget-pkgs requires, declare PowerToys and AutoHotkey as dependencies, and set the installer's ProductCode. CI builds the installer, validates these manifests, and runs a full silent install → Start Menu typing test → uninstall on every push.
 
 ## How It Works
 
