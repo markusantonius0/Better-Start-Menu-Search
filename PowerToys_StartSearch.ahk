@@ -385,7 +385,7 @@ WindowBelowPalette() {
             return hwnd
         }
     }
-    return WinExist("ahk_class Shell_TrayWnd")
+    return DllCall("FindWindow", "Str", "Shell_TrayWnd", "Ptr", 0, "Ptr")
 }
 
 ; Find the Start button on every taskbar. Windows 11 draws the taskbar itself,
@@ -394,14 +394,13 @@ FindStartButtons() {
     global StartButtonRects
     rects := []
     old := UsePhysicalPixels()
-    for class in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
-        for taskbar in WinGetList("ahk_class " class) {
-            r := StartButtonFromUIA(taskbar)
-            if !r
-                r := StartButtonFromWindow(taskbar)
-            if r
-                rects.Push(r)
-        }
+    for taskbar in Taskbars() {
+        r := StartButtonFromUIA(taskbar)
+        if !r
+            r := StartButtonFromWindow(taskbar)
+        if r
+            rects.Push(r)
+    }
     RestorePixels(old)
     StartButtonRects := rects
     static last := ""
@@ -411,6 +410,18 @@ FindStartButtons() {
     if (found != last || found = "")
         Debug("click: Start button" (found = "" ? " not found" : " at" found) (StartButtonError = "" ? "" : "; " StartButtonError))
     last := found
+}
+
+; Every monitor's taskbar. (FindWindowEx, because some Windows 11 builds leave
+; the taskbar out of the window list that WinGetList and WinExist go through.)
+Taskbars() {
+    found := []
+    for class in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
+        hwnd := 0
+        while (hwnd := DllCall("FindWindowEx", "Ptr", 0, "Ptr", hwnd, "Str", class, "Ptr", 0, "Ptr"))
+            found.Push(hwnd)
+    }
+    return found
 }
 
 StartButtonFromUIA(taskbar) {
