@@ -63,7 +63,8 @@ global LastActivity := 0     ; A_TickCount of the last change in the typed text
 global HandoffStarted := 0   ; A_TickCount when the current handoff began
 
 ; Clicking the Start button while Command Palette is open
-global StartClickOn := false     ; whether the click hotkey is on
+global StartClickOn := false     ; whether the click and Windows key hotkeys are on
+global WinTap := ""              ; InputHook running while the Windows key is held
 global StartButtonRects := []    ; {l, t, r, b} of the Start button on each taskbar
 global StartButtonsFor := ""     ; where the taskbars were when they were looked up
 global StartButtonError := ""    ; why UI Automation didn't find it (for the debug log)
@@ -329,6 +330,10 @@ WatchStartClick() {
         HotIf IsClickOnStartButton
         Hotkey "*LButton", wanted ? "On" : "Off"
         HotIf
+        for key in ["LWin", "RWin"] {
+            Hotkey "~" key, wanted ? "On" : "Off"
+            Hotkey "~" key " up", wanted ? "On" : "Off"
+        }
         Debug("click: watching " (wanted ? "on" : "off"))
         if wanted
             SetTimer FindStartButtons, -1
@@ -378,6 +383,45 @@ IsClickOnStartButton(*) {
 
 OnStartClick(*) {
     Debug("click: Start button while Command Palette is open; closing it")
+    ClosePalette()
+}
+
+; The Windows key pressed and released on its own closes Command Palette too,
+; as it closes Windows Search. It still reaches Windows, so Win+E, Win+Alt+Space
+; and so on work as always; pressing a key that does nothing during it is what
+; keeps Windows from opening Start when it is released.
+OnWinDown(*) {
+    global WinTap
+    if (WinTap != "" || HandoffActive)   ; the key repeats while it is held
+        return
+    hwnd := PaletteOnScreen()
+    if (!hwnd || !WinActive(hwnd))
+        return
+    Send "{Blind}{vkE8}"
+    WinTap := InputHook("L0")     ; only to see whether another key is pressed
+    WinTap.MinSendLevel := 1
+    WinTap.VisibleText := true
+    WinTap.VisibleNonText := true
+    WinTap.KeyOpt("{All}", "N")
+    WinTap.KeyOpt("{LWin}{RWin}", "-N")
+    WinTap.OnKeyDown := (ih, vk, sc) => ih.Stop()
+    WinTap.Start()
+}
+
+OnWinUp(*) {
+    global WinTap
+    if (WinTap = "")
+        return
+    alone := WinTap.InProgress
+    WinTap.Stop()
+    WinTap := ""
+    if (alone && PaletteOnScreen()) {
+        Debug("click: Windows key while Command Palette is open; closing it")
+        ClosePalette()
+    }
+}
+
+ClosePalette() {
     ; It closes itself when it loses the focus: give that to the window below
     ; it, or to the taskbar if there is none
     try WinActivate WindowBelowPalette()
@@ -801,6 +845,10 @@ HotIfWinActive
 HotIf IsClickOnStartButton
 Hotkey "*LButton", OnStartClick, "Off"
 HotIf
+for key in ["LWin", "RWin"] {
+    Hotkey "~" key, OnWinDown, "Off"
+    Hotkey "~" key " up", OnWinUp, "Off"
+}
 SetTimer FindStartButtons, -1   ; the first lookup is slow; later ones aren't
 
 UpdateCmdPalState()

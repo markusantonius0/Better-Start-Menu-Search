@@ -119,7 +119,7 @@ Characters are produced with your own keyboard layout, so AltGr symbols, accents
 
 The script only activates while Start or Windows Search has focus (`StartMenuExperienceHost.exe`, `SearchHost.exe`, or `SearchApp.exe` on Windows 10) **and** Command Palette is running. If PowerToys is closed, Start and Windows Search work exactly as normal. All other applications and keyboard shortcuts (`Win+E`, `Win+L`, `Alt+Tab`, etc.) are unaffected.
 
-**Clicking Start:** while Command Palette is open, clicking the Start button closes it, as it would close Windows Search, and Start doesn't open. The script looks at mouse clicks only while Command Palette is open.
+**Closing it with Start:** while Command Palette is open, clicking the Start button or pressing the Windows key closes it, as it would close Windows Search, and Start doesn't open. Shortcuts such as `Win+E` still work. The script looks at mouse clicks and the Windows key only while Command Palette is open.
 
 ## System Tray
 
