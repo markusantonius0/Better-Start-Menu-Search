@@ -275,6 +275,15 @@ function Invoke-Handoff([string]$Suite, [switch]$InfoOnly) {
     if ($p.ExitCode -ne 0 -and (Test-Path $DebugLog)) {
         Write-Host "  --- interceptor debug log for this suite ---"
         Get-Content $DebugLog | Select-Object -Skip $debugStart | Where-Object { $_ -notmatch ' check .* -> 0 ' } | ForEach-Object { Write-Host "  | $_" }
+        # Raw end of the file and the interceptor processes, to tell a log that
+        # stopped being written from an interceptor that stopped
+        $fi = Get-Item $DebugLog
+        $bytes = [IO.File]::ReadAllBytes($DebugLog)
+        $tail = [Text.Encoding]::UTF8.GetString($bytes, [Math]::Max(0, $bytes.Length - 300), [Math]::Min(300, $bytes.Length))
+        Write-Host "  debug log: $($fi.Length) bytes, $(@(Get-Content $DebugLog).Count) lines, last written $($fi.LastWriteTime.ToString('HH:mm:ss.fff'))"
+        Write-Host "  debug log tail (escaped): $(($tail -replace "`r", '\r' -replace "`n", '\n' -replace '[\x00-\x08\x0B\x0C\x0E-\x1F]', '<ctl>'))"
+        Get-CimInstance Win32_Process -Filter "Name LIKE 'AutoHotkey%.exe'" |
+            ForEach-Object { Write-Host "  process: $($_.ProcessId) started $($_.CreationDate.ToString('HH:mm:ss')) $($_.CommandLine)" }
     }
     if ($InfoOnly) { Info "typing suite '$Suite' exit code $($p.ExitCode) (not checked)" }
     else { Check ($p.ExitCode -eq 0) "typing suite '$Suite'" }
