@@ -316,14 +316,14 @@ StartCapture() {
 
 ; With Windows Search open, clicking the Start button closes it. With Command
 ; Palette open, the click would close it (it loses the focus) and then open
-; Start. So while Command Palette is in front, a click on the Start button is
+; Start. So while Command Palette is on screen, a click on the Start button is
 ; kept from the taskbar and closes Command Palette instead. The hotkey is on
 ; only then; the rest of the time the mouse isn't hooked at all.
 WatchStartClick() {
     global StartClickOn
     if HandoffActive     ; don't touch the hooks while typing is being held
         return
-    wanted := IsEnabled() && IsPaletteActive()
+    wanted := IsEnabled() && PaletteOnScreen() != 0
     if (wanted != StartClickOn) {
         StartClickOn := wanted
         HotIf IsClickOnStartButton
@@ -350,19 +350,20 @@ TaskbarPositions() {
     return positions
 }
 
-; Command Palette's search window is in front (not its settings window, which
-; is an ordinary window: clicking Start there should open Start)
-IsPaletteActive() {
-    try {
-        hwnd := WinActive(CmdPalWindow)
-        return hwnd && (WinGetExStyle(hwnd) & 0x88) != 0   ; WS_EX_TOPMOST | WS_EX_TOOLWINDOW
-    }
-    return false
+; Command Palette's search window if it is on screen, else 0. (Whether it has
+; the focus doesn't matter: right after opening, Windows can take a moment to
+; give it the focus. Its settings window doesn't count: that is an ordinary
+; window, and clicking Start there should open Start.)
+PaletteOnScreen() {
+    for hwnd in WinGetList(CmdPalWindow)
+        try if ((WinGetExStyle(hwnd) & 0x88) && !IsCloaked(hwnd))   ; WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+            return hwnd
+    return 0
 }
 
 ; Hotkey criterion, so it must be quick: compares with positions found before
 IsClickOnStartButton(*) {
-    if (HandoffActive || !IsPaletteActive())
+    if HandoffActive
         return false
     old := UsePhysicalPixels()
     pt := Buffer(8, 0)
@@ -371,7 +372,7 @@ IsClickOnStartButton(*) {
     x := NumGet(pt, 0, "Int"), y := NumGet(pt, 4, "Int")
     for r in StartButtonRects
         if (x >= r.l && x < r.r && y >= r.t && y < r.b)
-            return true
+            return PaletteOnScreen() != 0
     return false
 }
 
@@ -380,8 +381,13 @@ OnStartClick(*) {
     ; It closes itself when it loses the focus: give that to the window below
     ; it, or to the taskbar if there is none
     try WinActivate WindowBelowPalette()
-    if !WinWaitNotActive(CmdPalWindow, , 0.7)
-        SummonCmdPal()   ; its hotkey closes it too
+    deadline := A_TickCount + 700
+    while (PaletteOnScreen() && A_TickCount < deadline)
+        Sleep 20
+    if PaletteOnScreen() {
+        Debug("click: still open; closing it with its hotkey")
+        SummonCmdPal()
+    }
 }
 
 ; The topmost ordinary window that isn't Command Palette's, else the taskbar
@@ -763,10 +769,11 @@ Hotkey "^v", OnPaste
 HotIfWinActive
 
 ; Clicking Start while Command Palette is open closes it (WatchStartClick
-; turns this on while Command Palette is in front)
+; turns this on while Command Palette is on screen)
 HotIf IsClickOnStartButton
 Hotkey "*LButton", OnStartClick, "Off"
 HotIf
+SetTimer FindStartButtons, -1   ; the first lookup is slow; later ones aren't
 
 UpdateCmdPalState()
 SetTimer UpdateCmdPalState, 2000

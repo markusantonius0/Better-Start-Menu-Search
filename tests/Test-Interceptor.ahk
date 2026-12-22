@@ -170,8 +170,8 @@ AssertEq(Capture.InProgress, 0, "watchdog stops holding the keyboard")
 
 ; --- Clicking Start while Command Palette is open -------------------------------------
 AssertNoThrow(WatchStartClick, "click watch runs without Command Palette")
-AssertEq(StartClickOn, false, "the mouse is left alone while Command Palette is not in front")
-AssertEq(IsClickOnStartButton(), false, "clicks are not taken while Command Palette is not in front")
+AssertEq(StartClickOn, false, "the mouse is left alone while Command Palette is not open")
+AssertEq(IsClickOnStartButton(), false, "clicks are not taken while Command Palette is not open")
 AssertNoThrow(FindStartButtons, "Start button lookup runs")
 for r in StartButtonRects
     Log("INFO  Start button at " r.l "," r.t "-" r.r "," r.b " (" r.from ")")
