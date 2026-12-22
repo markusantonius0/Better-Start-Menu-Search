@@ -320,7 +320,8 @@ function Invoke-Handoff([string]$Suite, [switch]$InfoOnly, [switch]$Again) {
             Select-Object -First 6 | ForEach-Object { Info "crash log $($_.TimeCreated.ToString('HH:mm:ss')): $((($_.Message -split "`r?`n")[0..3]) -join ' | ')" }
     }
     if ($p.ExitCode -ne 0 -and -not $Again -and $now -and $now.ProcessId -ne $interceptor.ProcessId) {
-        Info "the interceptor was replaced during the suite (process $($interceptor.ProcessId) -> $($now.ProcessId)); running it again"
+        $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($now.ParentProcessId)" -ErrorAction SilentlyContinue
+        Info "the interceptor was replaced during the suite (process $($interceptor.ProcessId) -> $($now.ProcessId), started by $($now.ParentProcessId) $($parent.Name) $($parent.CommandLine)); running it again"
         Invoke-Handoff $Suite -InfoOnly:$InfoOnly -Again
         return
     }
@@ -381,6 +382,14 @@ try {
             Assert-Installed $AppDir
             $cp = Get-CmdPalSettingsPath
             if ($cp) { Info "Command Palette hotkey: $((Get-Content $cp -Raw | ConvertFrom-Json).Hotkey | ConvertTo-Json -Compress)" }
+
+            if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_IDENTIFIER -like 'ARM*') {
+                # This runner seems to run the Startup folder minutes after
+                # sign-in, which replaces the interceptor in the middle of a test.
+                # The shortcut was checked above.
+                Remove-Item $StartupLnk -ErrorAction SilentlyContinue
+                Info 'removed the startup shortcut for the tests that follow'
+            }
 
             Step 'Typing in Start: US English layout'
             Invoke-Handoff 'us'

@@ -361,9 +361,14 @@ TaskbarPositions() {
 ; window, and clicking Start there should open Start.)
 PaletteOnScreen() {
     for hwnd in WinGetList(CmdPalWindow)
-        try if ((WinGetExStyle(hwnd) & 0x88) && !IsCloaked(hwnd))   ; WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+        if IsPalette(hwnd)
             return hwnd
     return 0
+}
+
+IsPalette(hwnd) {
+    try return hwnd && (WinGetExStyle(hwnd) & 0x88) && !IsCloaked(hwnd)   ; WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+    return false
 }
 
 ; Hotkey criterion, so it must be quick: compares with positions found before
@@ -394,10 +399,9 @@ OnWinDown(*) {
     global WinTap
     if (WinTap != "" || HandoffActive)   ; the key repeats while it is held
         return
-    hwnd := PaletteOnScreen()
-    if (!hwnd || !WinActive(hwnd))
+    if !IsPalette(WinActive(CmdPalWindow))
         return
-    Send "{Blind}{vkE8}"
+    Send "{Blind}{vkE8}"          ; has to arrive before the key is released
     WinTap := InputHook("L0")     ; only to see whether another key is pressed
     WinTap.MinSendLevel := 1
     WinTap.VisibleText := true
@@ -418,6 +422,17 @@ OnWinUp(*) {
     if (alone && PaletteOnScreen()) {
         Debug("click: Windows key while Command Palette is open; closing it")
         ClosePalette()
+        ; On a slow machine a very quick tap can be over before the key above
+        ; was sent, and Start opens after all: close it again
+        deadline := A_TickCount + 300
+        while (A_TickCount < deadline) {
+            if WinActive("ahk_group StartMenu") {
+                Debug("click: Start opened anyway; closing it")
+                Send "{Escape}"
+                break
+            }
+            Sleep 10
+        }
     }
 }
 

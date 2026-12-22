@@ -209,7 +209,10 @@ ClickCases() {
         if !OpenPalette("calc")
             return CaseFail(desc, "Command Palette did not open (active: " ActiveProcess() ")")
         Log("      pressing the Windows key at " A_TickCount)
-        Send A_Index = 3 ? "{RWin}" : "{LWin}"
+        key := A_Index = 3 ? "RWin" : "LWin"
+        Send "{" key " down}"
+        Sleep 50   ; a quick tap by a person
+        Send "{" key " up}"
         t0 := A_TickCount, opened := false
         while (A_TickCount - t0 < 2500) {
             if IsStartActive()
@@ -217,7 +220,7 @@ ClickCases() {
             Sleep 20
         }
         if opened
-            CaseFail(desc, "Start opened")
+            CaseFail(desc, "Start opened" (IsStartActive() ? "" : " for a moment"))
         else if PaletteVisible()
             CaseFail(desc, "Command Palette is still open")
         else
