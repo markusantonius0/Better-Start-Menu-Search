@@ -9,7 +9,8 @@
 ;   us      US English layout (default)
 ;   de      German QWERTZ layout: umlauts, Z position, Shift+7 = /, AltGr+Q = @
 ;   fr      French AZERTY layout: digits need Shift, e-acute and ( are unshifted
-;   click   Clicking the Start button closes Command Palette without opening Start
+;   click   Clicking the Start button closes Command Palette without opening Start,
+;            and so does the Windows key
 ;   native  Command Palette is NOT running: typing must stay in Windows Search
 ;
 ; Keys are sent at SendLevel 1, so the interceptor (a separate AHK process
@@ -202,6 +203,48 @@ ClickCases() {
         CaseFail(desc, "Start did not open" StartDiagnostics())
     else
         Log("PASS  " desc)
+
+    Loop 3 {
+        desc := "Windows key closes Command Palette (round " A_Index ")"
+        if !OpenPalette("calc")
+            return CaseFail(desc, "Command Palette did not open (active: " ActiveProcess() ")")
+        Log("      pressing the Windows key at " A_TickCount)
+        key := A_Index = 3 ? "RWin" : "LWin"
+        Send "{" key " down}"
+        Sleep 50   ; a quick tap by a person
+        Send "{" key " up}"
+        t0 := A_TickCount, opened := false
+        while (A_TickCount - t0 < 2500) {
+            if IsStartActive()
+                opened := true
+            Sleep 20
+        }
+        if opened
+            CaseFail(desc, "Start opened" (IsStartActive() ? "" : " for a moment"))
+        else if PaletteVisible()
+            CaseFail(desc, "Command Palette is still open")
+        else
+            Log("PASS  " desc)
+    }
+
+    desc := "Windows key opens Start again afterwards"
+    Send "{LWin}"
+    if !WaitStart(5)
+        CaseFail(desc, "Start did not open" StartDiagnostics())
+    else
+        Log("PASS  " desc)
+
+    desc := "Win+R still works while Command Palette is open"
+    if !OpenPalette("calc")
+        return CaseFail(desc, "Command Palette did not open (active: " ActiveProcess() ")")
+    Send "#r"
+    if WinWaitActive("ahk_class #32770 ahk_exe explorer.exe", , 5) {
+        Log("PASS  " desc)
+        Send "{Escape}"
+        Sleep 300
+    } else {
+        CaseFail(desc, "the Run dialog did not open (active: " ActiveProcess() ")")
+    }
 
     desc := "clicking inside Command Palette still works"
     if !OpenPalette("calc")
