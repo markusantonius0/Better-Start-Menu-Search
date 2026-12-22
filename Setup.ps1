@@ -13,8 +13,8 @@
     Safe to re-run - idempotent on every step.
 
 .NOTES
-    Run from an *elevated* (Admin) PowerShell if winget installs are needed.
-    After the first run, no elevation is required.
+    No administrator rights needed: prerequisites are installed for the
+    current user only.
     Keep this file ASCII-only (Windows PowerShell 5.1 reads BOM-less files as ANSI).
 #>
 
@@ -57,6 +57,18 @@ function Get-Prop {
     param($Object, [string]$Name)
     if ($null -ne $Object -and $Object.PSObject.Properties[$Name]) { return $Object.$Name }
     return $null
+}
+
+# Install a package for the current user (no administrator rights or UAC
+# prompt), falling back to the package's default installer. Returns the exit code.
+function Install-WingetPackage {
+    param([string]$Id)
+    Invoke-Native { winget install --id $Id --exact --scope user --accept-source-agreements --accept-package-agreements --silent | Out-Host }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn "Per-user install of $Id failed (exit code $LASTEXITCODE); trying its default installer"
+        Invoke-Native { winget install --id $Id --exact --accept-source-agreements --accept-package-agreements --silent | Out-Host }
+    }
+    return $LASTEXITCODE
 }
 
 function Write-Utf8NoBom {
@@ -114,9 +126,9 @@ from the Microsoft Store to get winget), then re-run this script.
 "@
     }
     Write-Host "  Installing PowerToys via winget..." -ForegroundColor Yellow
-    Invoke-Native { winget install --id Microsoft.PowerToys --exact --accept-source-agreements --accept-package-agreements --silent }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "PowerToys installation failed (exit code $LASTEXITCODE). Try running this script as Administrator."
+    $rc = Install-WingetPackage Microsoft.PowerToys
+    if ($rc -ne 0) {
+        Write-Error "PowerToys installation failed (winget exit code $rc). Check the internet connection and run setup again."
     }
     Write-OK "PowerToys installed"
     $ptExe = Find-PowerToysExe
@@ -129,7 +141,7 @@ from the Microsoft Store to get winget), then re-run this script.
 if (-not (Get-Process PowerToys -ErrorAction SilentlyContinue)) {
     if ($ptExe) {
         Write-Host "  Starting PowerToys..." -ForegroundColor Yellow
-        Start-Process $ptExe
+        Start-Process $ptExe -WorkingDirectory (Split-Path $ptExe)
         Write-OK "PowerToys started"
     } else {
         Write-Warn "PowerToys is installed but PowerToys.exe was not found. Please start PowerToys manually."
@@ -189,7 +201,7 @@ if (Test-Path $ptSettingsPath) {
         Write-OK "PowerToys settings updated"
 
         if ($ptExe) {
-            Start-Process $ptExe
+            Start-Process $ptExe -WorkingDirectory (Split-Path $ptExe)
             Write-OK "PowerToys restarted to apply settings"
             Start-Sleep -Seconds 3
         } else {
@@ -257,9 +269,9 @@ if (-not $ahkExe) {
         Write-Error "AutoHotkey v2 is not installed and winget is not available. Install it from https://www.autohotkey.com/ and re-run."
     }
     Write-Host "  Installing AutoHotkey v2 via winget..." -ForegroundColor Yellow
-    Invoke-Native { winget install --id AutoHotkey.AutoHotkey --exact --accept-source-agreements --accept-package-agreements --silent }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "AutoHotkey installation failed (exit code $LASTEXITCODE). Try running this script as Administrator."
+    $rc = Install-WingetPackage AutoHotkey.AutoHotkey
+    if ($rc -ne 0) {
+        Write-Error "AutoHotkey installation failed (winget exit code $rc). Check the internet connection and run setup again."
     }
     $ahkExe = Find-AHKv2
     if (-not $ahkExe) {
@@ -390,3 +402,4 @@ Write-Host "  Look for the green H icon in your system tray." -ForegroundColor W
 Write-Host ""
 
 try { Stop-Transcript | Out-Null } catch { }
+exit 0

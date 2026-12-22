@@ -48,8 +48,33 @@ AssertNoThrow(fn, name) {
 ; --- Load the interceptor (its auto-execute section runs here) -----------------
 #Include %A_ScriptDir%\..\PowerToys_StartSearch.ahk
 
-; --- Configuration ------------------------------------------------------------
-AssertEq(CmdPalHotkey, "!#{Space}", "default CmdPal hotkey when settings.ini is absent")
+; The state and Start-watching timers would race with the tests below
+SetTimer UpdateCmdPalState, 0
+SetTimer WatchStart, 0
+
+Join(arr, sep := "|") {
+    out := ""
+    for i, v in arr
+        out .= (i > 1 ? sep : "") v
+    return out
+}
+
+; Names from `names` that are not registered under the current HotIf criterion
+MissingHotkeys(names) {
+    missing := ""
+    for name in names {
+        try
+            Hotkey(name, , "On")
+        catch
+            missing .= name " "
+    }
+    return Trim(missing)
+}
+
+; --- Command Palette state and hotkey --------------------------------------------
+AssertEq(CmdPalRunning, false, "Command Palette is not running in this test environment")
+AssertEq(CmdPalHotkey, "!#{Space}", "default hotkey without Command Palette settings or settings.ini")
+AssertNoThrow(UpdateCmdPalState, "state update runs without PowerToys installed")
 
 iniFile := A_Temp "\cmdpal-test-settings.ini"
 try FileDelete iniFile
@@ -57,63 +82,91 @@ FileAppend "[CmdPal]`r`nHotkey=^+{F5}`r`n", iniFile
 AssertEq(IniRead(iniFile, "CmdPal", "Hotkey", "!#{Space}"), "^+{F5}", "hotkey read from a Setup.ps1-style settings.ini")
 FileDelete iniFile
 
-; --- ResolveKeyToChar ---------------------------------------------------------
-SetCapsLockState "Off"
-cases := [
-    ["a", "a"], ["z", "z"], ["+a", "A"], ["+q", "Q"],
-    ["0", "0"], ["+1", "!"], ["+2", "@"], ["+9", "("], ["+0", ")"],
-    ["Space", " "],
-    ["-", "-"], ["+-", "_"], ["=", "="], ["+=", "+"],
-    ["[", "["], ["+[", "{"], ["]", "]"], ["+]", "}"],
-    ["\", "\"], ["+\", "|"], [";", ";"], ["+;", ":"],
-    ["'", "'"], ["+'", '"'], [",", ","], ["+,", "<"],
-    [".", "."], ["+.", ">"], ["/", "/"], ["+/", "?"],
-    ["``", "``"], ["+``", "~"],
-    ["Numpad0", "0"], ["Numpad7", "7"], ["NumpadDot", "."], ["NumpadDiv", "/"],
-    ["NumpadMult", "*"], ["NumpadAdd", "+"], ["NumpadSub", "-"]
-]
-for c in cases
-    AssertEq(ResolveKeyToChar(c[1]), c[2], "ResolveKeyToChar(" c[1] ")")
+AssertEq(ParseCmdPalHotkey('{"Hotkey":{"win":true,"ctrl":false,"alt":true,"shift":false,"code":32,"key":""}}'),
+    "#!{vk20}", "Command Palette default hotkey Win+Alt+Space")
+pretty := '{`n'
+    . '  "Name": "a \"quoted\" {brace} [bracket] \\",`n'
+    . '  "CommandHotkeys": [ { "Hotkey": { "win": false, "ctrl": true, "code": 75 }, "CommandId": "x" } ],`n'
+    . '  "Hotkey": {`n    "win": false,`n    "ctrl": true,`n    "alt": false,`n    "shift": true,`n    "code": 32,`n    "key": ""`n  },`n'
+    . '  "HotkeyGoesHome": true`n}'
+AssertEq(ParseCmdPalHotkey(pretty), "^+{vk20}", "top-level Hotkey only (not per-command hotkeys or text in strings)")
+AssertEq(ParseCmdPalHotkey('{"hotkey": {"Win": true, "Code": 82}}'), "#{vk52}", "setting names in any letter case")
+AssertEq(ParseCmdPalHotkey('{"Hotkey": {"alt": true, "code": 112}}'), "!{vk70}", "function key (F1)")
+AssertEq(ParseCmdPalHotkey('{"Hotkey": {"ctrl": true, "code": 0}}'), "", "hotkey without a key code")
+AssertEq(ParseCmdPalHotkey('{"Theme": 1}'), "", "no Hotkey setting")
+AssertEq(ParseCmdPalHotkey('not json'), "", "unreadable settings")
 
-SetCapsLockState "On"
-AssertEq(ResolveKeyToChar("a"), "A", "CapsLock: a -> A")
-AssertEq(ResolveKeyToChar("+a"), "a", "CapsLock: Shift+a -> a")
-AssertEq(ResolveKeyToChar("1"), "1", "CapsLock: digits unaffected")
-SetCapsLockState "Off"
+elev := IsProcessElevated(ProcessExist())
+AssertEq(elev = 0 || elev = 1, true, "elevation check works on this script's own process (" elev ", admin=" A_IsAdmin ")")
+AssertEq(IsProcessElevated(0x7FFFFFF0), false, "elevation check of a process that doesn't exist")
+AssertEq(CmdPalElevated, false, "no elevation warning without Command Palette")
 
-; --- Hotkey registration -------------------------------------------------------
-; Hotkey(name, , "On") throws if the hotkey was never created.
-HotIf IsStartOrSearchActive
-for k in ["a", "+a", "z", "0", "+1", "Space", ";", "+;", "``", "Numpad5", "NumpadAdd", "^v"]
-    AssertNoThrow(Hotkey.Bind(k, , "On"), "Start-menu hotkey registered: " k)
-HotIf
-AssertNoThrow(Hotkey.Bind("#s", , "On"), "global hotkey registered: Win+S")
-AssertNoThrow(Hotkey.Bind("#q", , "On"), "global hotkey registered: Win+Q")
+; --- Hotkey registration ----------------------------------------------------------
+HotIfWinActive "ahk_group StartMenu"
+AssertEq(MissingHotkeys(["^v"]), "", "Ctrl+V registered for Start")
+HotIfWinActive
+AssertEq(MissingHotkeys(["#s", "#q"]), "", "Win+S and Win+Q registered")
+AssertEq(ForegroundHook != 0, true, "foreground-change event hook installed")
 
-; --- Context check --------------------------------------------------------------
-AssertEq(!!IsStartOrSearchActive(), false, "hotkeys inactive when Start is not focused")
-HandoffActive := true
-AssertEq(!!IsStartOrSearchActive(), false, "hotkeys inactive while a handoff is running")
-HandoffActive := false
-
-; --- Tray Suspend / Resume (previously crashed: Menu has no .Tip) -------------
+; --- On only while Command Palette runs --------------------------------------------
+AssertEq(A_IsSuspended, 1, "hotkeys off: Command Palette is not running")
+WatchStart()
+AssertEq(Capture = "" || !Capture.InProgress, true, "no capture while Command Palette is not running")
+CmdPalRunning := true
+ApplySuspend()
+AssertEq(A_IsSuspended, 0, "hotkeys on when Command Palette is running")
+WatchStart()
+AssertEq(Capture = "" || !Capture.InProgress, true, "no capture while Start is not in front")
 AssertNoThrow(ToggleSuspend, "Suspend via tray menu")
-AssertEq(A_IsSuspended, 1, "script is suspended")
+AssertEq(A_IsSuspended, 1, "hotkeys off when suspended from the tray")
 AssertEq(A_IconTip, "PowerToys Command Palette - Start Search (Suspended)", "tray tip shows suspended")
 AssertNoThrow(ToggleSuspend, "Resume via tray menu")
-AssertEq(A_IsSuspended, 0, "script is resumed")
+AssertEq(A_IsSuspended, 0, "hotkeys back on after resume")
+AssertEq(A_IconTip, "PowerToys Command Palette - Start Search", "tray tip shows active")
+CmdPalRunning := false
+ApplySuspend()
+AssertEq(A_IsSuspended, 1, "hotkeys off again when Command Palette stops")
 
-; --- Full handoff with Command Palette absent -----------------------------------
-; CmdPal isn't installed in CI, so this exercises the timeout + Windows Search
-; fallback path end to end. It must finish without errors and reset its flag.
+; --- Sending typed text as it changes ---------------------------------------------
+TC(old, new) {
+    c := TextChange(old, new)
+    return c.erase "|" c.add
+}
+AssertEq(TC("", "c"), "0|c", "first character is typed")
+AssertEq(TC("c", "calc"), "0|alc", "only the new characters are typed")
+AssertEq(TC("calx", "cal"), "1|", "Backspace after sending erases one character")
+AssertEq(TC("calx", "calc"), "1|c", "erase then type when a sent character was replaced")
+AssertEq(TC("abc", "abc"), "0|", "nothing to do when nothing changed")
+AssertEq(TC("Gr" Chr(0xF6), "Gr" Chr(0xF6) Chr(0xDF) "e"), "0|" Chr(0xDF) "e", "non-ASCII text")
+
+; --- Full handoff when Command Palette does not open -------------------------------
+; Command Palette isn't installed in CI, so this runs the fallback path end to
+; end: wait for Command Palette, retry, then give the text to Windows Search.
+StartCapture()
+AssertEq(Capture.InProgress, 1, "capture starts")
+first := Capture
+BeginHandoff("test")
+AssertEq(Capture = first, true, "the same capture keeps holding the typing")
+AssertEq(Capture.InProgress, 1, "the capture is left running unchanged")
 start := A_TickCount
-AssertNoThrow(HandoffTyped.Bind("+c"), "typed handoff runs without errors when CmdPal is absent")
+AssertNoThrow(Handoff, "handoff runs without errors when Command Palette does not open")
 elapsed := A_TickCount - start
-AssertEq(HandoffActive, false, "handoff flag reset after typed handoff")
-AssertEq(elapsed >= 1900 && elapsed < 6000, true, "handoff waited ~2s for CmdPal (took " elapsed "ms)")
-AssertNoThrow(HandoffPaste, "paste handoff runs without errors when CmdPal is absent")
-AssertEq(HandoffActive, false, "handoff flag reset after paste handoff")
-try Send "{Escape}"  ; close Windows Search if the fallback opened it
+AssertEq(HandoffActive, false, "handoff flag cleared afterwards")
+AssertEq(Capture.InProgress, 0, "capture stopped")
+AssertEq(elapsed >= 2900 && elapsed < 8000, true, "waited ~3s for Command Palette (took " elapsed "ms)")
+try Send "{Escape}"  ; close Windows Search opened by the fallback
+
+; --- Safety net: a handoff that never finished --------------------------------------
+AssertEq(CmdPalShown(), 0, "Command Palette not on screen when it isn't running")
+StartCapture()
+HandoffActive := true
+HandoffStarted := A_TickCount
+WatchStart()
+AssertEq(Capture.InProgress, 1, "a running handoff keeps the capture")
+HandoffStarted := A_TickCount - 31000
+AssertNoThrow(WatchStart, "watchdog runs")
+AssertEq(HandoffActive, false, "watchdog ends a handoff stuck for 30s")
+AssertEq(Capture.InProgress, 0, "watchdog stops holding the keyboard")
 
 ; --- Done -------------------------------------------------------------------------
 Log("")
