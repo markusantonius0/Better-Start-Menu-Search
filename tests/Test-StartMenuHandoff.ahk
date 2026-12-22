@@ -176,6 +176,7 @@ ClickCases() {
         desc := "Start button closes Command Palette (round " A_Index ")"
         if !OpenPalette("calc")
             return CaseFail(desc, "Command Palette did not open (active: " ActiveProcess() ")")
+        Log("      clicking Start at " A_TickCount)
         ClickAt(pos)
         t0 := A_TickCount, opened := false
         while (A_TickCount - t0 < 2500) {
@@ -268,11 +269,17 @@ StartButtonPosition() {
         . "$r=$b.Current.BoundingRectangle;"
         . "[IO.File]::WriteAllText('" file "',('{0} {1}' -f [int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2)))"
         . ";[IO.File]::AppendAllText('" file "',(' '+$b.Current.AutomationId+'|'+$b.Current.Name+'|'+$b.Current.ClassName+'|'+$b.Current.FrameworkId))"
-    try RunWait 'powershell.exe -NoProfile -NonInteractive -Command "' ps '"', , "Hide"
-    try {
-        parts := StrSplit(FileRead(file), " ")
-        Log("      Start button (AutomationId|Name|Class|Framework): " FileRead(file))
-        return {x: Integer(parts[1]), y: Integer(parts[2])}
+    Loop 5 {   ; the taskbar doesn't always answer the first time
+        try FileDelete file
+        try RunWait 'powershell.exe -NoProfile -NonInteractive -Command "' ps '"', , "Hide"
+        try {
+            text := FileRead(file)
+            Log("      Start button (AutomationId|Name|Class|Framework): " text)
+            parts := StrSplit(text, " ")
+            if (Integer(parts[1]) > 0 && Integer(parts[2]) > 0)
+                return {x: Integer(parts[1]), y: Integer(parts[2])}
+        }
+        Sleep 2000
     }
     return 0
 }

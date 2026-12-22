@@ -65,6 +65,7 @@ global HandoffStarted := 0   ; A_TickCount when the current handoff began
 ; Clicking the Start button while Command Palette is open
 global StartClickOn := false     ; whether the click hotkey is on
 global StartButtonRects := []    ; {l, t, r, b} of the Start button on each taskbar
+global StartButtonsFor := ""     ; where the taskbars were when they were looked up
 global StartButtonError := ""    ; why UI Automation didn't find it (for the debug log)
 
 ; Optional diagnostics: set the environment variable CMDPAL_STARTSEARCH_DEBUG=1
@@ -328,14 +329,25 @@ WatchStartClick() {
         HotIf IsClickOnStartButton
         Hotkey "*LButton", wanted ? "On" : "Off"
         HotIf
+        Debug("click: watching " (wanted ? "on" : "off"))
         if wanted
             SetTimer FindStartButtons, -1
-    } else if wanted {
-        ; An auto-hidden taskbar moves: look again while the mouse is on it
-        MouseGetPos , , &hwnd
-        try if (WinGetClass(hwnd) ~= "^Shell_(Secondary)?TrayWnd$")
-            SetTimer FindStartButtons, -1
+    } else if (wanted && TaskbarPositions() != StartButtonsFor) {
+        ; An auto-hidden taskbar slid in, or a monitor changed. (Only then: a
+        ; lookup takes a while, and a click during one may not be caught.)
+        SetTimer FindStartButtons, -1
     }
+}
+
+TaskbarPositions() {
+    positions := ""
+    rect := Buffer(16, 0)
+    for taskbar in Taskbars() {
+        DllCall("GetWindowRect", "Ptr", taskbar, "Ptr", rect)
+        Loop 4
+            positions .= NumGet(rect, (A_Index - 1) * 4, "Int") ","
+    }
+    return positions
 }
 
 ; Command Palette's search window is in front (not its settings window, which
@@ -391,7 +403,9 @@ WindowBelowPalette() {
 ; Find the Start button on every taskbar. Windows 11 draws the taskbar itself,
 ; so ask UI Automation; Windows 10's is a window of its own.
 FindStartButtons() {
-    global StartButtonRects
+    global StartButtonRects, StartButtonsFor
+    started := A_TickCount
+    StartButtonsFor := TaskbarPositions()
     rects := []
     old := UsePhysicalPixels()
     for taskbar in Taskbars() {
@@ -403,13 +417,11 @@ FindStartButtons() {
     }
     RestorePixels(old)
     StartButtonRects := rects
-    static last := ""
     found := ""
     for r in rects
         found .= " " r.l "," r.t "-" r.r "," r.b " (" r.from ")"
-    if (found != last || found = "")
-        Debug("click: Start button" (found = "" ? " not found" : " at" found) (StartButtonError = "" ? "" : "; " StartButtonError))
-    last := found
+    Debug("click: Start button" (found = "" ? " not found" : " at" found) (StartButtonError = "" ? "" : "; " StartButtonError)
+        " (lookup took " (A_TickCount - started) " ms)")
 }
 
 ; Every monitor's taskbar. (FindWindowEx, because some Windows 11 builds leave
