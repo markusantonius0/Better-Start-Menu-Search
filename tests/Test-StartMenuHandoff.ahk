@@ -21,6 +21,15 @@ FileEncoding "UTF-8"
 Log(msg) => FileAppend(msg "`n", "*")
 Quote(s) => "[" s "]"
 
+; An unexpected error would otherwise show a message box and hang the suite
+OnError(SuiteOnError)
+SuiteOnError(e, mode) {
+    Log("ERROR  " e.Message " | what=" e.What " | line=" e.Line (e.HasProp("Extra") && e.Extra != "" ? " | " e.Extra : ""))
+    ExitApp 3
+}
+; Never outlive the harness's timeout without saying where it was
+SetTimer(() => (Log("ERROR  suite still running after 4.75 minutes (active: " ActiveProcess() ")"), ExitApp(4)), -285000)
+
 global Failures := 0
 global ArtifactsDir := EnvGet("COMPAT_ARTIFACTS")
 global CmdPal := "ahk_exe Microsoft.CmdPal.UI.exe"

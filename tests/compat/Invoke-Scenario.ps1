@@ -270,7 +270,12 @@ function Invoke-Handoff([string]$Suite, [switch]$InfoOnly) {
     $p = Start-Process $ahk -ArgumentList "/ErrorStdOut `"$RepoRoot\tests\Test-StartMenuHandoff.ahk`" $Suite" `
         -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError "$out.err"
     $null = $p.Handle
-    if (-not $p.WaitForExit(300000)) { $p.Kill(); Fail "typing suite '$Suite' timed out"; return }
+    if (-not $p.WaitForExit(300000)) {
+        $p.Kill()
+        Get-Content $out, "$out.err" -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
+        Fail "typing suite '$Suite' timed out"
+        return
+    }
     Get-Content $out, "$out.err" -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
     if ($p.ExitCode -ne 0 -and (Test-Path $DebugLog)) {
         Write-Host "  --- interceptor debug log for this suite ---"
