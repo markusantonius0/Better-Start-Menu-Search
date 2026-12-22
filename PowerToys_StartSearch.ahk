@@ -59,6 +59,7 @@ global HandoffActive := false
 global PrefixKeys := ""      ; keys to send before the text (Ctrl+V)
 global SentText := ""        ; typed text already sent to Command Palette
 global LastActivity := 0     ; A_TickCount of the last change in the typed text
+global HandoffStarted := 0   ; A_TickCount when the current handoff began
 
 ; Optional diagnostics: set the environment variable CMDPAL_STARTSEARCH_DEBUG=1
 ; to log key events to %TEMP%\CmdPalStartSearch-debug.log
@@ -208,9 +209,18 @@ JsonTopLevelObject(json, name) {
 ; Called when the foreground window changes (and every 250 ms as a safety net):
 ; capture typing while Start / Windows Search is in front, stop otherwise.
 WatchStart(*) {
+    global HandoffActive
     Critical "On"
-    if HandoffActive
-        return
+    if HandoffActive {
+        ; Safety net: a handoff takes at most about 20 seconds. If one never
+        ; finished, stop holding the keyboard so typing works again.
+        if (A_TickCount - HandoffStarted < 30000)
+            return
+        Debug("watch: handoff did not finish in 30s; releasing the keyboard")
+        HandoffActive := false
+        if (Capture != "" && Capture.InProgress)
+            Capture.Stop()
+    }
     watching := Capture != "" && Capture.InProgress
     if (IsEnabled() && WinActive("ahk_group StartMenu")) {
         if !watching
@@ -287,8 +297,9 @@ OnPaste(*) {
 ; its text is read straight from it, so nothing depends on when its callbacks
 ; run, and the end keys stop it and are sent after the text.
 BeginHandoff(reason) {
-    global HandoffActive, PrefixKeys, SentText, LastActivity
+    global HandoffActive, PrefixKeys, SentText, LastActivity, HandoffStarted
     HandoffActive := true
+    HandoffStarted := A_TickCount
     PrefixKeys := ""
     SentText := ""
     LastActivity := A_TickCount
@@ -330,19 +341,19 @@ Handoff() {
         ;    a second press could hide a Command Palette that is still opening.)
         ;    If it opens but Windows keeps it behind other windows (focus
         ;    rules right after Start closes), bring it to the front.
-        wasOpen := WinExist(CmdPalWindow)
+        wasOpen := CmdPalShown()
         SummonCmdPal()
         ready := WaitForCmdPalReady(1)
-        if (!ready && wasOpen && !WinExist(CmdPalWindow)) {
+        if (!ready && wasOpen && !CmdPalShown()) {
             Debug("handoff: Command Palette was open in the background and got hidden; pressing its hotkey again")
             SummonCmdPal()
             ready := WaitForCmdPalReady(1)
         }
-        if (!ready && !WinExist(CmdPalWindow))
+        if (!ready && !CmdPalShown())
             ready := WaitForCmdPalReady(2)   ; still starting up
-        if (!ready && WinExist(CmdPalWindow)) {
+        if (!ready && (hwnd := CmdPalShown())) {
             Debug("handoff: Command Palette is open but not in front; activating it")
-            try WinActivate CmdPalWindow
+            try WinActivate hwnd
             ready := WaitForCmdPalReady(1)
         }
         Debug("handoff: sent " CmdPalHotkey ", Command Palette " (ready ? "ready" : "did not open") " (active=" ActiveProcessName() ")")
@@ -354,7 +365,7 @@ Handoff() {
             ; focus floating on screen: it couldn't be typed in, and it only
             ; closes itself when it loses the focus it never had. Its hotkey
             ; hides it.
-            if WinExist(CmdPalWindow) {
+            if CmdPalShown() {
                 Debug("handoff: hiding Command Palette, which is open without the focus")
                 SummonCmdPal()
                 Sleep 200
@@ -433,6 +444,26 @@ AnyModifierDown() {
 
 ModifiersOtherThanShiftDown() {
     return GetKeyState("Ctrl") || GetKeyState("Alt") || GetKeyState("LWin") || GetKeyState("RWin")
+}
+
+; The Command Palette window if it is on screen, else 0. Its window can exist
+; and count as visible while hidden: Command Palette hides it by cloaking it
+; (DWM), which WinExist doesn't see.
+CmdPalShown() {
+    for hwnd in WinGetList(CmdPalWindow) {
+        cloaked := 0
+        try DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4)  ; DWMWA_CLOAKED
+        if cloaked
+            continue
+        try {
+            if (WinGetMinMax(hwnd) = -1)
+                continue
+            WinGetPos , , &w, &h, hwnd
+            if (w > 50 && h > 50)
+                return hwnd
+        }
+    }
+    return 0
 }
 
 ; Wait for the Command Palette window to become active. Returns true if it did.

@@ -151,6 +151,18 @@ AssertEq(Capture.InProgress, 0, "capture stopped")
 AssertEq(elapsed >= 2900 && elapsed < 8000, true, "waited ~3s for Command Palette (took " elapsed "ms)")
 try Send "{Escape}"  ; close Windows Search opened by the fallback
 
+; --- Safety net: a handoff that never finished --------------------------------------
+AssertEq(CmdPalShown(), 0, "Command Palette not on screen when it isn't running")
+StartCapture()
+HandoffActive := true
+HandoffStarted := A_TickCount
+WatchStart()
+AssertEq(Capture.InProgress, 1, "a running handoff keeps the capture")
+HandoffStarted := A_TickCount - 31000
+AssertNoThrow(WatchStart, "watchdog runs")
+AssertEq(HandoffActive, false, "watchdog ends a handoff stuck for 30s")
+AssertEq(Capture.InProgress, 0, "watchdog stops holding the keyboard")
+
 ; --- Done -------------------------------------------------------------------------
 Log("")
 Log(TestCount - TestFailures " passed, " TestFailures " failed")
