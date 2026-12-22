@@ -96,7 +96,7 @@ PackageIdentifier: $id
 PackageVersion: $Version
 Platform:
 - Windows.Desktop
-MinimumOSVersion: 10.0.22000.0
+MinimumOSVersion: 10.0.19041.0
 InstallerType: inno
 Scope: user
 InstallModes:
@@ -111,6 +111,9 @@ Dependencies:
 ProductCode: '$productCode'
 Installers:
 - Architecture: x64
+  InstallerUrl: $installerUrl
+  InstallerSha256: $sha
+- Architecture: arm64
   InstallerUrl: $installerUrl
   InstallerSha256: $sha
 ManifestType: installer
